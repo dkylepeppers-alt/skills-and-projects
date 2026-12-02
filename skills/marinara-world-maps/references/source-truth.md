@@ -1,24 +1,25 @@
 # Source authority and refresh procedure
 
-Rechecked 2026-11-08. The contract below is the latest **released** Engine and the
-Agents commit that contains World Maps 1.8.0. Unreleased staging is recorded separately
+Rechecked 2026-11-29. The contract below is the latest **released** Engine and the
+Agents commit that contains World Maps 1.8.1. Unreleased staging is recorded separately
 and does not change these files.
 
-- [Marinara Engine v2.5.2](https://github.com/Pasta-Devs/Marinara-Engine/tree/fc0333c3fe978cda5e0b919bd6faec985901704e): `fc0333c3fe978cda5e0b919bd6faec985901704e`. Tag `v2.5.2`, published 2026-11-05. `main` on 2026-11-08 is this commit. Shared package depends on Zod `^4.6.7`. Node range is `>=24 <27`.
-- [Marinara Agents](https://github.com/Pasta-Devs/Marinara-Agents/tree/ffde8ea4035868c064eb3b2ffd675f1f807c57ed): `ffde8ea4035868c064eb3b2ffd675f1f807c57ed`. `main` on 2026-11-08 is this commit. World Maps `packages/hierarchical-maps/manifest.json` is version **1.8.0**, manifest schema 2, Capability API **1.380**, `engine.min` `2.5.1`, `engine.maxExclusive` `4.0.0`, `builtAgainst` Engine 2.5.1 commit `3f9868540ed9264ddd228cf1b559cf1b7f2ce4de`.
+- [Marinara Engine v2.5.3](https://github.com/Pasta-Devs/Marinara-Engine/tree/6e367fca698cc50a97bc42305a46d42a70f66228): `6e367fca698cc50a97bc42305a46d42a70f66228`. Tag `v2.5.3`, published 2026-11-28. Shared package depends on Zod `^4.6.7`. Node range is `>=24 <27`.
+- [Marinara Agents](https://github.com/Pasta-Devs/Marinara-Agents/tree/ed8a62e0f85cfe0e1590e1615a50dfb1c7ba8634): `ed8a62e0f85cfe0e1590e1615a50dfb1c7ba8634`. World Maps `packages/hierarchical-maps/manifest.json` is version **1.8.1** (2026-11-17), manifest schema 2, Capability API **1.380**, `engine.min` `2.5.1`, `engine.maxExclusive` `4.0.0`, `builtAgainst` Engine 2.5.1 commit `3f9868540ed9264ddd228cf1b559cf1b7f2ce4de`.
 
-Unreleased on 2026-11-08, not the authoring target:
+Unreleased after v2.5.3, not the authoring target:
 
-- Engine staging `27e363843f768bbedf04b8467e10f443fa832d09` is 186 commits ahead of v2.5.2. The spatial-context schema, structural validator, location-reference reader, and lorebook forced-entry files are the same blobs as the release. The only spatial-named file that differs is `docs/game/map-time-weather.md` (3 lines): it renames Classic / Overworld RPG wording to VN / Overworld. That is not a hierarchical-map file change.
-- Agents staging `819692bc7d0e1636d427c1044897d56ff0d26ce0` has the same `packages/hierarchical-maps/` tree as `ffde8ea`.
+- Engine `origin/main` is two README-only commits after the tag (`c5d019fa65`, then merge `743be3a042` of #9951, 2026-11-28 5:01 PM CST). `git diff --stat v2.5.3 origin/main` is `README.md | 2 +-`. No authoring impact. `CHANGELOG.md` `## [Unreleased]` is empty.
+- Engine `origin/staging` (`44b0c707`, 2026-11-29 7:01 AM CST) is 11 commits ahead of main: #9950 (README), #9953 (Playwright 1.65), #9954 (dependency bump), #9957 (mobile landscape Home). None touch authoring.
+- Agents `origin/main` is the release pin `ed8a62e0` (2026-11-28 4:42 PM CST); nothing after the release.
 
-Do not infer package compatibility from an Engine version alone. Engine v2.5.2
-`supportedCapabilityApi` is `{ major: 1, minor: 816 }`. Engine v2.5.1 is minor 341.
+Do not infer package compatibility from an Engine version alone. Engine v2.5.3
+`supportedCapabilityApi` is `{ major: 1, minor: 837 }` (v2.5.2: 816; v2.5.1: 341).
 `getCapabilityApiCompatibilityIssue` rejects a schema-2 package whose minor is above
-the running Engine. World Maps 1.380 therefore installs on 2.5.2 and is rejected by
+the running Engine. World Maps 1.380 therefore installs on 2.5.2 and later and is rejected by
 2.5.1 even though the manifest says `engine.min` `2.5.1`. Read the installed manifest
-before promising an install. The spatial-context schema blob is unchanged from v2.5.1;
-the 5,000-location cap arrived in Engine v2.5.0 (`f043ebe59`) and World Maps 1.5.0.
+before promising an install. The spatial-context schema blob is unchanged from v2.5.1
+through v2.5.3; the 5,000-location cap arrived in Engine v2.5.0 (`f043ebe59`) and World Maps 1.5.0.
 Engines before v2.5.0 cap a map at 500 and skip a larger map when a game starts;
 `validate-map.mjs` warns `legacy_location_cap` above 500.
 
@@ -54,10 +55,10 @@ or prompt sentence alone is not evidence of enforcement.
 - An assistant `spatial_move` commits the current place, an existing one-hop destination, or a farther active place when `resolveSpatialRoute` finds a path of active containment and available links (maximum 64 locations). Hidden and blocked links are not opened. The turn prompt still says a known arrival through a newly revealed or secret route is recorded directly. That sentence is not what the move consumer does. Name-only location guidance, without a move directive, remains one hop. Do not encode the prompt's secret-route sentence as an unlocking mechanism.
 - `awarenessSummary` is stored, edited in the location inspector, and copied from AI drafts. `buildOwnerSpatialProjection` does not read it.
 - Roleplay agent context `currentLocation` is `{ path, description }` from the owner projection (`agentCurrentLocationFromProjection`). The Illustrator reads that block under Tracker data. It does not include `modelMemory`. Game owner mode does not fill this agent field.
-- Current Engine location-forced lore has a preliminary 2,048 estimated-token budget (`CURRENT_LOCATION_LORE_TOKEN_BUDGET`) before merging with ordinary activations and applying further budgets. An entry skipped by that preliminary path may still activate ordinarily. This is not a size limit on the portable bundle and not an unconditional ban on its content. The lorebook service file changed between v2.5.1 and v2.5.2; this constant is still present at the v2.5.2 pin.
+- Current Engine location-forced lore has a preliminary 2,048 estimated-token budget (`CURRENT_LOCATION_LORE_TOKEN_BUDGET`) before merging with ordinary activations and applying further budgets. An entry skipped by that preliminary path may still activate ordinarily. This is not a size limit on the portable bundle and not an unconditional ban on its content. The lorebook service file changed between v2.5.1 and v2.5.2; this constant is still present at the v2.5.3 pin.
 - A parser accepting an artwork data-URL prefix is not an image decode. `parseBundledArtwork` skips malformed records and keeps the last accepted record for a duplicate `sourceImageId`. Import can continue with failures restoring some images. Library import restores referenced images into Global Gallery; chat import can restore chat-owned images to that chat. `sourceImageId` is the remapping key. `global-gallery:<id>` references can be preserved on a template; other chat Gallery IDs are dropped from template data.
 - Profile normalization uses the base schema and fallback/repair logic. Do not claim that every invalid profile rejects the whole map. Link-style keys that survive normalization are `spatialLinkPresentationKey` values: the two location IDs sorted with `localeCompare` and joined with `|`.
-- World Maps 1.8.0 `maps-model.ts` lines 49–50 still call Zod 3 `.innerType()` on `spatialContextDefinitionSchema`. Zod 4 does not provide that method. `scripts/engine-contract-bridge.mjs` adds it only when it is missing, cloning the Engine schema without its refinement checks, which is what Zod 3 returned. Engine parsing of the original schema is unchanged. Loading the maps model without that shim throws `innerType is not a function`.
+- World Maps 1.8.0 (`ffde8ea4`, `maps-model.ts` lines 49–50) calls Zod 3 `.innerType()` on `spatialContextDefinitionSchema`. Zod 4 does not provide that method. `scripts/engine-contract-bridge.mjs` adds it only when it is missing, cloning the Engine schema without its refinement checks, which is what Zod 3 returned. Engine parsing of the original schema is unchanged. Loading World Maps 1.8.0 without that shim throws `innerType is not a function`. World Maps 1.8.1 (`ed8a62e0`, lines 56–59) reads `.shape ?? innerType().shape` and loads under Zod 4 without the shim; the shim is kept for 1.8.0.
 
 ## Avoid circular proof
 
@@ -78,8 +79,8 @@ node --test tests/regression.test.mjs
 node tests/source-contract.mjs --engine /path/to/Marinara-Engine --agents /path/to/Marinara-Agents --zod /path/to/node_modules/zod/index.js --fixture /path/to/map.world-map.json
 ```
 
-Check out Engine `fc0333c3fe978cda5e0b919bd6faec985901704e` and Agents
-`ffde8ea4035868c064eb3b2ffd675f1f807c57ed`. `--zod` redirects dependency resolution
+Check out Engine `6e367fca698cc50a97bc42305a46d42a70f66228` and Agents
+`ed8a62e0f85cfe0e1590e1615a50dfb1c7ba8634`. `--zod` redirects dependency resolution
 without modifying source checkouts. Use Zod 4.6.x; Zod 3 crashes this Engine before
 a map check. The sample lore importer test uses an in-memory API checked by real
 destination schemas; it is not a live app import. The bridge always loads the

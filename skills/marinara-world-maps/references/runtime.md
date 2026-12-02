@@ -179,7 +179,7 @@ Backgrounds are UI assets. Current-location references can guide image generatio
 the saved map, toggle, owner pipeline, real Gallery record, file and backend capacity
 all permit it. A successful reference lookup is not proof the provider honored it.
 Trace caller budgets; do not publish a permanent provider-limit table from old docs.
-On Engine v2.5.2, Roleplay agent context also gives image agents the current place's
+Since Engine v2.5.2, Roleplay agent context also gives image agents the current place's
 breadcrumb path and public description. That block is not the reference image, and it
 does not include `modelMemory`.
 

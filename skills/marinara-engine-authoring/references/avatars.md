@@ -1,6 +1,6 @@
 # Animated 2D and 3D avatars
 
-Checked against Engine **v2.5.2**, commit `fc0333c3fe978cda5e0b919bd6faec985901704e`, 2026-11-06. The [v2.5.1 release notes](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.1) introduce these agents and confirm the model/card export boundary; [v2.5.2](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.2) adds MMD and GLB/FBX models (#8481, #8656), which move the data folder to storage format 10. This is the animated-avatar contract; static profile pictures, expression sprites and identity sheets remain in `portrait-workflow.md`.
+Checked against Engine **v2.5.3**, commit `6e367fca698cc50a97bc42305a46d42a70f66228`, 2026-11-29 (no avatar schema change since v2.5.2; storage format 11 does not touch `avatar-models/`). The [v2.5.1 release notes](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.1) introduce these agents and confirm the model/card export boundary; [v2.5.2](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.2) adds MMD and GLB/FBX models (#8481, #8656), which move the data folder to storage format 10. This is the animated-avatar contract; static profile pictures, expression sprites and identity sheets remain in `portrait-workflow.md`.
 
 ## Choose a deliverable and setup route
 
@@ -8,7 +8,7 @@ Install **2D Avatars** (`2d-avatars`), **3D Avatars** (`3d-avatars`), or both th
 
 | Deliverable | Authoring input | Setup/import surface | Important boundary |
 |---|---|---|---|
-| PNGTuber from existing sprites | Facial PNGs plus optional talk/blink variants, uploaded through the owner's Sprites tab | 2D Avatars → PNGTuber sprites → Use my sprites | Usable automatically before saving a setup; portrait family wins whenever any portraits exist, otherwise full-body family; never mixes both |
+| PNGTuber from existing sprites | Facial PNGs plus optional talk/blink variants, uploaded through the owner's **Images → Sprites** | 2D Avatars → PNGTuber sprites → Use my sprites | Usable automatically before saving a setup; portrait family wins whenever any portraits exist, otherwise full-body family; never mixes both |
 | PNGTuber Plus avatar | A current PNGTuber Plus `.save` containing its image bytes | 2D Avatars → PNGTuber sprites → Import PNGTuber Plus save | Each costume becomes a flattened face; name its pictures for feelings; not an arbitrary ZIP |
 | Mesh avatar | Mesh Avatar Studio **Export .mavatar**, or Engine's Make an avatar from a sprite → Mesh avatar | 2D Avatars → Mesh avatar → Import .mavatar file | `.mavatar` is a validated archive, not a manually zipped project folder; WebGL2 required, with PNGTuber/sprite fallback |
 | 3D avatar (VRM) | A self-contained VRM 1.0 or 0.x model from VRoid Studio, Blender VRM add-on or another VRM authoring tool | 3D Avatars → VRM model → Import VRM | `.vrm`; a VRM saved as `.glb` also belongs here, not under GLB/FBX. A portrait prompt does not produce a rigged model |
@@ -17,7 +17,7 @@ Install **2D Avatars** (`2d-avatars`), **3D Avatars** (`3d-avatars`), or both th
 | 3D avatar (GLB/FBX) | One rigged character: binary `.glb` with everything embedded, or FBX 2014 (7.4)+ binary or ASCII exported with **Embed Media** | 3D Avatars → GLB or FBX model → Import GLB or FBX | Bones are matched by name (Mixamo, Unity, VRoid, Unreal, Blender, 3ds Max, HumanIK, Character Creator, DAZ); hips, spine, head and both upper and lower arms are required or the import is refused. Faces come from blend shapes. No Draco/meshopt/KTX2, no separate `.gltf`, no built-in animations or physics |
 | Idle animation (VRM) | VRM Animation `.vrma` | 3D Avatars → Idle animation → Add animation | Requires a VRM already imported; replacing the VRM keeps the animation; removing the model removes both |
 
-A configured avatar shows only when **Show this avatar in chats** is on. Since 2.5.2 a character with only expression sprites is no longer an avatar automatically: it stays off until that switch is turned on (or **Use my sprites** is saved). A profile picture alone never creates a 2D avatar. If an owner has several kinds, **Show this one** picks the kind; when that kind's agent is off in a chat, another kind whose agent is on is shown.
+A configured avatar shows only when **Show this avatar in chats** is on. Since 2.5.2 a character with only expression sprites is no longer an avatar automatically: it stays off until that switch is turned on (or **Use my sprites** is saved). A profile picture alone never creates a 2D avatar. **Make faces from the avatar** offers **Missing faces** (only faces not saved yet) and shows a saved-faces count. If an owner has several kinds, **Show this one** picks the kind; when that kind's agent is off in a chat, another kind whose agent is on is shown.
 
 Live2D is unsupported. Do not promise image-to-VRM generation: the old Tripo generator was removed. Existing models it produced can load and move their bodies but have no working facial expressions. The **Get a 3D model → Copy prompt** action creates a visual reference description, not a VRoid import or rig.
 
@@ -137,7 +137,7 @@ Avatars share the full-body sprite's placement and size but do not automatically
 
 - Companion package gates: [2D Avatars manifest](https://github.com/Pasta-Devs/Marinara-Agents/blob/ffde8ea4035868c064eb3b2ffd675f1f807c57ed/packages/2d-avatars/manifest.json), [3D Avatars manifest](https://github.com/Pasta-Devs/Marinara-Agents/blob/ffde8ea4035868c064eb3b2ffd675f1f807c57ed/packages/3d-avatars/manifest.json).
 - [Shared kinds, files, suffix-independent mappings and defaults](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/types/avatars.ts)
-- [Strict config/update schemas](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/avatars.schema.ts)
+- [Strict config/update schemas](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/shared/src/schemas/avatars.schema.ts)
 - [Sprite family, suffix parsing, variants and runtime face priority](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/client/src/features/avatars/renderers/pngtuber/pngtuber-layers.ts)
 - [Avatar-model routes](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/avatar-models.routes.ts)
 - [Storage and upload cap](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/avatars/storage.ts)
@@ -146,4 +146,4 @@ Avatars share the full-body sprite's placement and size but do not automatically
 - [MMD importer](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/avatars/formats/mmd.ts) and [GLB/FBX importer](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/avatars/formats/glb-fbx.ts)
 - [VRM and VRMA validation/expression detection](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/avatars/formats/vrm.ts)
 - [Profile/backup asset directories](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/backup.routes.ts)
-- [User setup/authoring guide](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/docs/agents/avatars.md)
+- [User setup/authoring guide](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/docs/agents/avatars.md)

@@ -1,6 +1,6 @@
 # Regex scripts, custom tools, personal extensions, themes
 
-Checked against Engine **v2.5.2**, commit `fc0333c3fe978cda5e0b919bd6faec985901704e`, 2026-11-06; [checked release notes](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.2).
+Checked against Engine **v2.5.3**, commit `6e367fca698cc50a97bc42305a46d42a70f66228`, 2026-11-29; checked release notes: [v2.5.3](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.3), [v2.5.2](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.2).
 
 Four extension surfaces. Schemas: `regex.schema.ts`, `custom-tool.schema.ts`, `personal-extension.schema.ts`, `theme.schema.ts`. Docs: `docs/extending/`.
 
@@ -20,7 +20,8 @@ Find/replace run over messages.
 | `enabled` | `true` | |
 | `findRegex` | — | required, non-empty |
 | `replaceString` | `""` | |
-| `trimStrings[]` | `[]` | strings stripped from the match |
+| `trimStrings[]` | `[]` | plain strings removed after replacement; where depends on `trimScope` |
+| `trimScope` | optional (`"result"`) | `result` (Marinara's rule: trim strings are removed from the whole result) \| `match` (SillyTavern's rule: only from the matched text that `$0` / `{{match}}` / `$1` put back). Stored unset as `result` |
 | `placement[]` | — | required, at least one of `ai_output`, `user_input` |
 | `flags` | `"gi"` | must be valid JS regex flags |
 | `promptOnly` | `false` | |
@@ -31,7 +32,7 @@ Find/replace run over messages.
 
 Two things constrain the pattern. `{{macros}}` are resolved *before* the pattern compiles, so they are legal inside `findRegex` — the validator strips them before checking syntax so macro braces are not read as a malformed `{n,m}` quantifier. And patterns are rejected for catastrophic backtracking risk: nested quantifiers and overly long patterns fail `isPatternSafe`. Write `[^"]*` rather than `(.*)*`.
 
-Exported scripts carry `name`, `enabled`, `findRegex`, `replaceString`, `trimStrings`, `placement`, `flags`, `promptOnly`, `applyMode`, `targetCharacterIds`, **`targetPromptPresetIds` and `order`**, `minDepth`, `maxDepth`. Preserve intentional scope IDs for same-install transfer; they may not identify existing resources elsewhere. Imports append using an order base plus any supplied order.
+Exported scripts carry `name`, `enabled`, `findRegex`, `replaceString`, `trimStrings`, `trimScope`, `placement`, `flags`, `promptOnly`, `applyMode`, `targetCharacterIds`, **`targetPromptPresetIds` and `order`**, `minDepth`, `maxDepth`. Preserve intentional scope IDs for same-install transfer; they may not identify existing resources elsewhere. Imports append using an order base plus any supplied order. On import an explicit `trimScope` wins; otherwise SillyTavern-looking scripts, or scripts with neither `promptOnly` nor `applyMode`, get `match` and the rest get `result`; ST character-embedded scripts default to `match`. In Replace With, `$0`, `$&` and `{{match}}` put back the whole match. Since 2.5.3 regex scripts can sit in folders (a paused folder stops its scripts across chats; folders don't change run order); folder membership travels only in **Export Profile**, not in the regex JSON export. ST imports skip scripts that run only on slash commands, World Info or reasoning, and report why.
 
 In a Roleplay chat with Individual group mode, `prompt` and `both` scripts follow the character receiving the prompt: the responder's own replies count as `ai_output`, while the user's and other characters' messages count as `user_input`. `targetCharacterIds` still decides who gets the rewritten prompt.
 
@@ -64,7 +65,7 @@ Use **Presets → Functions** for JSON/ZIP import. Single-tool export from the e
 
 Bulk export downloads `marinara-functions.zip`: root `marinara-functions.json` (same function-folder wrapper) and each function's manifest plus `parameters.schema.json`; scripts use `scriptBodyPath: "script.js"`, and static results longer than 2,000 characters use `staticResultPath: "static-result.txt"`. The importer also accepts `functions` / `customTools` / `tools` collections and inline `parametersSchema` / `parameters`; package paths include `parametersSchemaPath` / `parametersPath`, `scriptBodyPath` / `scriptPath` / `scriptPaths` and `staticResultPath`. Bare JSON cannot resolve missing companion files: use inline bodies or the ZIP.
 
-Webhook and script imports are forced to `enabled: false` and `includeHiddenContext: false`, with review information describing their destination/type and requested settings. Static tools keep their normalized settings. Agent import skips bundled functions; import functions through their own surface. Tool exports can contain webhook credentials; the app confirms before that export. Keep source secrets out of distributable examples.
+Webhook and script imports are forced to `enabled: false` and `includeHiddenContext: false`, with review information describing their destination/type and requested settings. Static tools keep their normalized settings. Agent import skips bundled functions; import functions through their own surface. Since 2.5.3 tool exports leave out each saved `webhookUrl` (the server sends a mask, which export drops; the editor shows dots), so a webhook tool's address must be re-entered after import. Tools can sit in folders, with bulk enable (`PUT /api/custom-tools/enabled`). Keep source secrets out of distributable examples.
 
 ## Personal extensions
 
@@ -145,6 +146,8 @@ The manifest is `{ "kind": "marinara.personal-extension", "version": 1, "config"
 
 The theme schema is unchanged in 2.5.2, but **Roleplay Messages Background Opacity** (Settings → Appearance → Roleplay) now governs every Roleplay message box, including card and persona box colors and preset gradients. Custom themes and card CSS that set the background themselves still win (#8424).
 
+No theme schema change in 2.5.3. Ruleset character sheets expose `mari-ruleset-sheet__*` classes and data attributes for theme CSS (Engine `docs/appearance/custom-css-themes.md` "Styling character sheets"). The new **UI Editor** (Settings → Appearance → App Style) holds **Background Color**, and a custom theme setting `--card` / `--marinara-topbar-surface` with `light-dark()` now works.
+
 Themes are pure CSS against the app's own variables. `DESIGN.md` and `DESIGN.json` in the Engine repo root are the token reference — read those before writing selectors, since hard-coded colors will fight the light/dark switch.
 
 Themes import through Settings → Themes → Import File as `.css` or `.json`. A minimal JSON is `{ "name": "Example", "css": ":root { --background: #101018; }" }`. The importer also accepts `themes` collections and manifest/config entries. Current theme export is a `.json` `kind: "marinara.theme-folder"`, version 1, containing a `themes` array with a `marinara.theme` manifest/config entry; it is not a `marinara_theme` export envelope. Import syncs a theme to the server; it does not automatically activate it. Profile-imported themes are forced inactive.
@@ -161,7 +164,7 @@ The v2.5.1 release notes describe the remote-image and CSS scoping changes (#782
 
 ## Pinned implementation sources
 
-- [Regex schema/import distinction](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/regex.schema.ts)
+- [Regex schema/import distinction](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/shared/src/schemas/regex.schema.ts)
 - [Custom-tool fields](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/custom-tool.schema.ts)
 - [Extension schema and approvals](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/personal-extension.schema.ts)
 - [Extension capabilities/contributions](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/types/personal-extension.ts)
@@ -174,6 +177,6 @@ The v2.5.1 release notes describe the remote-image and CSS scoping changes (#782
 - [Card CSS sanitizer/scoper](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/client/src/lib/card-css.ts)
 - [Message CSS sanitizer/scoper](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/client/src/lib/chat-message-css.ts)
 - [Profile import quarantine](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/backup.routes.ts)
-- [Regex export serialization and regex/function import UI](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/client/src/components/panels/PresetsPanel.tsx)
-- [Custom-tool package files and import normalization](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/client/src/lib/custom-tool-transfer.ts)
+- [Regex export serialization and regex/function import UI](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/client/src/components/panels/PresetsPanel.tsx)
+- [Custom-tool package files and import normalization](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/client/src/lib/custom-tool-transfer.ts)
 - [Single-tool export](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/client/src/components/agents/ToolEditor.tsx)

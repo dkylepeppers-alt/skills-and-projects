@@ -168,9 +168,15 @@ try {
   check("a Capability API minor above the supported one fails", () => {
     const manifest = JSON.parse(readFileSync(join(templates, "agent-package/manifest.json"), "utf8"));
     rejected({ ...manifest, schemaVersion: 2, capabilityApi: { major: 1, minor: 9999 },
-      builtAgainst: { engineVersion: "2.5.2", engineCommit: "fc0333c3fe978cda5e0b919bd6faec985901704e" } }, /capabilityApi\.minor 9999/);
+      builtAgainst: { engineVersion: "2.5.3", engineCommit: "6e367fca698cc50a97bc42305a46d42a70f66228" } }, /capabilityApi\.minor 9999/);
   });
-  check("an engine.min below the 2.5.2 floor warns", () => {
+  check("the character-write permission without capabilityApi 1.819 or newer fails", () => {
+    const manifest = JSON.parse(readFileSync(join(templates, "agent-package/manifest.json"), "utf8"));
+    rejected({ ...manifest, schemaVersion: 2, capabilityApi: { major: 1, minor: 818 },
+      builtAgainst: { engineVersion: "2.5.3", engineCommit: "6e367fca698cc50a97bc42305a46d42a70f66228" },
+      permissions: [...manifest.permissions, "character-write"] }, /character-write/);
+  });
+  check("an engine.min below the 2.5.3 floor warns", () => {
     const manifest = JSON.parse(readFileSync(join(templates, "agent-package/manifest.json"), "utf8"));
     accepted([fixture("old-min", { ...manifest, engine: { min: "2.3.0", maxExclusive: "4.0.0" } })], /warn\s+engine\.min 2\.3\.0/);
   });
@@ -185,7 +191,7 @@ try {
     accepted([fixture("story", { storyVersion: 1, flags: [], directions: [], events: [], cutscenes: [] })], /ok\s+story script/);
     rejected({ storyVersion: 1, flags: [{ id: "Bad Id", kind: "bool", initial: false }] }, /story script/);
   });
-  check("a chat settings profile with 2.5.2 fields passes; an unknown setting fails", () => {
+  check("a chat settings profile with 2.5.3 fields passes; an unknown setting fails", () => {
     accepted([fixture("profile", { type: "marinara_chat_settings_profile", version: 1,
       data: { name: "Night", mode: "roleplay", settings: { personaId: null, lorebookIds: ["a"] } } })], /ok\s+settings profile settings/);
     rejected({ type: "marinara_chat_settings_profile", version: 1,

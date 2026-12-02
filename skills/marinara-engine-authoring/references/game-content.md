@@ -35,7 +35,7 @@ Catalog declarations can contain inline `entries` or name their external `asset`
 
 ### A capability manifest is not a ruleset definition
 
-The package's `manifest` uses [capabilityPackageManifestSchema](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/capability-package.schema.ts). It describes compatibility, contributors, assets and hashes. Its `version` is semver text, unlike the ruleset's integer version. A v2 manifest adds `capabilityApi: {major, minor}` and `builtAgainst: {engineVersion, engineCommit}`; v2.5.2 supports Capability API **1.816** (v2.5.1: 1.341). Engine version, manifest schema version, ruleset schema version and Capability API version are different axes.
+The package's `manifest` uses [capabilityPackageManifestSchema](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/capability-package.schema.ts). It describes compatibility, contributors, assets and hashes. Its `version` is semver text, unlike the ruleset's integer version. A v2 manifest adds `capabilityApi: {major, minor}` and `builtAgainst: {engineVersion, engineCommit}`; v2.5.3 supports Capability API **1.837** (v2.5.2: 1.816; v2.5.1: 1.341). Engine version, manifest schema version, ruleset schema version and Capability API version are different axes.
 
 A generic capability package can have code entrypoints, permissions, UI contributions and kinds `agent`, `maps`, `conversation-calls`, `turn-game`, `ruleset`. A portable **ruleset-only** file must pass the stricter [package reader](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/game/ruleset-package-file.ts):
 
@@ -90,7 +90,7 @@ Imports use `{definition: "<JSON text>"}` at `/api/game-tile-packs/import` or `/
 
 ## Setting kits, world files, and stories
 
-Sources: [kit schema](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/world-kit.schema.ts), [share readers/exporters](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/features/world/share-files.ts), [world-library/story routes](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/game-worlds.routes.ts), [story schema/checker](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/features/world/story.ts), [story author guide](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/docs/extending/writing-story-scripts.md).
+Sources: [kit schema](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/world-kit.schema.ts), [share readers/exporters](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/features/world/share-files.ts), [world-library/story routes](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/game-worlds.routes.ts), [story schema/checker](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/shared/src/features/world/story.ts), [story author guide](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/docs/development/writing-story-scripts.md).
 
 A kit file is `{format:"marinara-world-kit",version:1,exportedAt,kit}`. `kit` itself has `schemaVersion:1`: setting words/scales/layers, sizes, group kinds, travel and change controls; optional terrain, people, loot, money, shop and other supported vocabularies. IDs start with a lowercase letter and use lowercase letters/digits/underscores, max 40. Exactly one of the 1–8 layers marks `settlements:true`. Use `parseWorldKit`; a kit is not a free-form lorebook or a location tree.
 
@@ -100,7 +100,7 @@ A current world file is `{format:"marinara-world",version:2,exportedAt,name,kit,
 
 An Experience can contribute a map pack with `contributions.gameSurface.mapPack: {kit, worlds?, tiles?}` in its capability manifest: assets end `.worldkit.json`, `.world.json`, `.tilepack.json`; at most 32 worlds. Paths must be declared/hash-pinned package assets; the manifest requires schema 2, Capability API ≥1.72, `contributions.gameSurface.setup` (Engine-owned setup), and the game-surface slot. It locks new-game setup to that kit and its provided worlds. This is a generic capability package workflow, not a ruleset-only envelope.
 
-Engine 2.5.2 (Capability API up to 1.816) extends map packs and Experiences; declare the minor of the newest piece you ship (comments above `supportedCapabilityApi` in the schema):
+Engine 2.5.2 (Capability API up to 1.816) extends map packs and Experiences, and Engine 2.5.3 (up to 1.837) extends rulesets; declare the minor of the newest piece you ship (comments above `supportedCapabilityApi` in the schema):
 
 | Minor | Addition |
 |---|---|
@@ -112,12 +112,23 @@ Engine 2.5.2 (Capability API up to 1.816) extends map packs and Experiences; dec
 | 1.372 | `contributions.gameSurface.setup.defaults`: GM setup values filled into the Game wizard |
 | 1.373 | Data-only Experience (`kind: ["experience"]`): no entrypoints, permissions or code; shared as one `.experience.json` the user reviews before import |
 | 1.374 | A ruleset in the Agents catalog is a `<id>.ruleset.json` package file, never a ZIP, and declares 1.374 or newer |
+| 1.821 | Ruleset `resolution.duality`: two named dice (Daggerheart Hope/Fear), higher one recorded, a tie a critical success |
+| 1.822 | `resolution.plotDie` (`plot="true"`): a die with blank, complication or opportunity faces; a face's `bonus` adds to the total |
+| 1.823 | `resolution.naturalTotal` (natural total as a critical) and `resolution.tierShift` (`shift="+1"`, a band the GM moves) |
+| 1.824 | Pool `resolution.hunger` (`hunger="N"`) and `resolution.pairs` (V5 Hunger dice, messy criticals, paired 10s) |
+| 1.825 | Zero-dice check, `resolution.dice.count: 0` (sheet numbers against the difficulty) |
+| 1.826 | Pool `resolution.groups` (gear dice via `gear="N"`) and `resolution.push` (`push="true"`), Year Zero style |
+| 1.828 | Live pool or plain track `display: "bar" \| "dots"` |
+| 1.829 | Skill practice meter, `sheet.progress` (`op="practice"`, 0-99 toward the next rank) |
+| 1.837 | `sheet.rankDisplay`: a skill's or save's rank shown as check value, tier name, dots, Roman numerals or number |
+
+The ruleset features 1.821-1.829 and 1.837 are not soft seams: an Engine that cannot read one refuses the whole ruleset file, so declare the minor. Engine guides at v2.5.3: [ruleset creators guide](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/docs/development/ruleset-creators-guide.md), [ruleset checks](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/docs/extending/ruleset-checks.md).
 
 Story scripts gain more in the same range (knowledge 1.348, seasons 1.351, 256 flags 1.353, party-size fight variants 1.356, and further script features from 1.358); check the schema comments before using one. Since 2.5.2 the agent catalog lists `.ruleset.json` and `.experience.json` entries (#8390).
 
 ### Story scripts are bound to the actual world
 
-Minimal shape: `{storyVersion:1,flags:[],directions:[],events:[],cutscenes:[]}`. All lists default to `[]`; objects are strict. Limits at v2.5.2 (`STORY_MAX`): 256 flags (64 before Capability API 1.353), 64 directions, 256 events (128 before 1.349), 64 cutscenes; each event has 1–32 actions and at most 8 conditions. Declare the Capability API minor that raised a limit before relying on it; page scenes 1–40 pages, beat scenes 1–20 beats. IDs are 1–40 lowercase letters/digits/`_`/`-`, unique within each list.
+Minimal shape: `{storyVersion:1,flags:[],directions:[],events:[],cutscenes:[]}`. All lists default to `[]`; objects are strict. Limits at v2.5.3 (`STORY_MAX`, unchanged since v2.5.2): 256 flags (64 before Capability API 1.353), 64 directions, 256 events (128 before 1.349), 64 cutscenes; each event has 1–32 actions and at most 8 conditions. Declare the Capability API minor that raised a limit before relying on it; page scenes 1–40 pages, beat scenes 1–20 beats. IDs are 1–40 lowercase letters/digits/`_`/`-`, unique within each list.
 
 - Flags: `{id,kind:"bool"|"number",initial,gm?:true,note?,quest?}`. Values/conditions must fit flag kind; boolean flags allow only `=`/`!=`. Quest `{title,text,goal?,hidden?:true}` uses `goal` only on numbers. `show` must name a quest flag.
 - Directions: `{id,text,if?}`. Conditions are `{flag,is,value}`; all must hold. Events: `{id,when,if?,repeat?:true,gm?:true,note?,do:[...]}`. Triggers are `start`, `arrive`, `meet`, `day`, `turn`, `fight` (optionally naming the script's own fight, 1.358), `leave` (1.358), `broke` (1.316), `deed`, `flags`, `gm`, `rest`, `travel` and `idle` (companion-scene triggers, 1.349), and `step`, each with its own strict keys. A `gm` trigger needs `gm:true`.

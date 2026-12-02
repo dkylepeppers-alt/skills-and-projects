@@ -16,8 +16,8 @@ placeholder, then run `node scripts/build-agent-catalog.mjs <id>`.
 - These templates target the Agent Organizer catalog (Download Agents before
   Engine 2.5.2), not the in-app custom
   Agent file/folder importer; see `references/agent-definition.md` for that format.
-- `engine.min` is `2.5.2`, the floor for all new builds. Raise it only if the
-  package needs a later release.
+- `engine.min` is `2.5.3`, the floor for all new builds from this skill. Raise it only if the
+  package needs a later release. Upstream packages that need 2.5.3 may keep `engine.min: "2.5.2"` and gate through `capabilityApi`; see `references/agent-ship-checklist.md`.
 - The `agents.json` template is shaped for a tracker. Bind its output to a
   verified Engine result handler before use; a new id does not create a parser.
   For a rewriter add `"resultType": "text_rewrite"` inside `defaultSettings`

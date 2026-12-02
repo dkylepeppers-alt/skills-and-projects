@@ -21,12 +21,14 @@ if (existsSync(built)) {
   };
 }
 
-// Zod 4 compatibility shim. World Maps 1.8.0's maps model (Agents ffde8ea4) still
-// calls Zod 3 `.innerType()` on the Engine's refined `spatialContextDefinitionSchema`
-// while it loads. Engine v2.5.2 uses Zod 4, where `.superRefine()` adds a check to the
-// same object instead of wrapping it, so the method is gone. Zod 3 returned the strict
+// Zod 4 compatibility shim, only needed for World Maps 1.8.0. Its maps model (Agents
+// ffde8ea4) calls Zod 3 `.innerType()` on the Engine's refined `spatialContextDefinitionSchema`
+// while it loads. The Engine uses Zod 4 (since v2.5.2), where `.superRefine()` adds a check
+// to the same object instead of wrapping it, so the method is gone. Zod 3 returned the strict
 // object without its refinement; the Zod 4 equivalent is the same schema cloned without
 // its checks. Added only when missing; parsing of the Engine schema is unchanged.
+// World Maps 1.8.1 (Agents ed8a62e0) reads `.shape ?? innerType().shape`, so it loads
+// under Zod 4 without this shim; keeping it is harmless.
 const definitionSchema = shared.spatialContextDefinitionSchema;
 if (definitionSchema && typeof definitionSchema.innerType !== "function" && definitionSchema._zod?.def) {
   Object.defineProperty(definitionSchema, "innerType", {

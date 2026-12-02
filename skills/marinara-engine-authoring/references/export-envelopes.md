@@ -77,6 +77,7 @@ Do not call native export universally lossless:
 - **Animated avatar models/settings** are absent from character/persona card exports. Native profile export and backup include `avatar-models`, as well as static image directories. Keep original model files for a card-only transfer.
 - **Profile exports** redact credentials and local destinations: Discord Mirror webhook, DeepL API key, DeepLX URL and Intiface URL do not transfer. Restoring onto the same install preserves its existing local destinations. Token-count settings such as agents' Max Output Tokens are retained; they are not credentials. Profile import quarantines executable extensions/tools and themes rather than activating them. Agent-owned data tables are excluded (full data-directory backup is the install backup).
 - **Lorebook entry images** travel as embedded data URLs, capped at 64 MiB of images per export. A missing image file is skipped on export with a warning.
+- **A lorebook's cover picture** (v2.5.3 `imagePath` / `imageCrop`) does not travel in a native lorebook file: export writes the server path without the file, and import copies neither field. Set it again in the app (see `lorebooks.md`).
 
 ## Payload changes in 2.5.2
 

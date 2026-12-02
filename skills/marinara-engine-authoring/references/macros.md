@@ -43,7 +43,7 @@ Placing `{{char_about}}` / `{{persona_about}}` yourself in a one-character conve
 
 `{{outlet::name}}` collects activated lorebook entries whose position is Outlet and whose `outletName` matches exactly — case-sensitive. Entries sharing a name are joined in `order`, newline-separated. No matches resolves to nothing; outlet content cannot call another outlet.
 
-`{{lorebooksize::<lorebookId>}}` resolves to that book's total entry count, including disabled entries and folders' contents; unknown IDs resolve to `0`.
+`{{lorebooksize::<lorebookId>}}` resolves to that book's total entry count, including disabled entries and folders' contents; unknown IDs resolve to `0`. Engine v2.5.3 marks it deprecated in the macro picker; for ordering new Lorebook Keeper entries, use the Lorebook Writer's **Growing** order instead (`lorebooks.md`). It still resolves.
 
 `{{include::ENTRY}}` pastes the content of a lorebook entry, found by ID or by case-insensitive name. Inside an entry, a name is looked up in that entry's own book; elsewhere, in the books this chat uses. `{{include::BOOK::ENTRY}}` names the book explicitly, and that book need not be attached or enabled. The included entry need not activate and may be disabled, so "include-only" entries are a valid pattern. Included text resolves its own macros and may include further entries; a cycle or a missing target resolves to nothing. Names are plain text — `{{include::{{char}}}}` does not work.
 

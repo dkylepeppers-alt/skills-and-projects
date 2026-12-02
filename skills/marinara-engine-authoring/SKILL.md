@@ -10,7 +10,9 @@ Everything the user can put *into* Marinara Engine, plus the packages that exten
 - **`Pasta-Devs/Marinara-Engine`** — the app. Owns the zod schemas for every content type (`packages/shared/src/schemas/`), the import/export routes (`packages/server/src/routes/`), the importers (`packages/server/src/services/import/`), and the user docs (`docs/`).
 - **`Pasta-Devs/Marinara-Agents`** — the downloadable Agent catalog. Owns package manifests, agent definitions, and the map package's own schemas.
 
-Checked baseline: **Engine v2.5.2** (released 2026-11-05), release commit `fc0333c3fe978cda5e0b919bd6faec985901704e`; companion Agents commit `ffde8ea4035868c064eb3b2ffd675f1f807c57ed`. See `references/source-baseline.json` for the pinned repositories. A request to update this skill means audit it against the requested **Engine source release**, including schemas, import/export boundaries and runtime consumers; copying an older skills-repository package is not that audit. Preserve user-authored additions while reconciling source changes.
+Checked baseline: **Engine v2.5.2** (released 2026-11-05), release commit `fc0333c3fe978cda5e0b919bd6faec985901704e`; companion Agents commit `ffde8ea4035868c064eb3b2ffd675f1f807c57ed`. See `references/source-baseline.json` for the pinned repositories.
+
+**Partial v2.5.3 audit (2026-12-02).** Engine **v2.5.3** (released 2026-11-28, commit `6e367fca698cc50a97bc42305a46d42a70f66228`) is the current release. Only the lorebook material has been reconciled with it so far: `references/lorebooks.md`, `templates/lorebook.marinara.json`, and the lorebook notes in `export-envelopes.md` and `macros.md` (cover pictures, decision pictures, image budgeting and image-generation references, prompt order, Lorebook Sets, the new SillyTavern position mapping, vector defaults). Every other reference still describes v2.5.2; check v2.5.3 source before relying on them for 2.5.3-specific behavior. v2.5.3 stores data in storage format **11** (personas move to the character card format), which 2.5.2 cannot open: a full backup comes first. A request to update this skill means audit it against the requested **Engine source release**, including schemas, import/export boundaries and runtime consumers; copying an older skills-repository package is not that audit. Preserve user-authored additions while reconciling source changes.
 
 ## Private skills and projects workflow
 
@@ -45,7 +47,7 @@ compare repository and installed skill revisions before reconciling differences.
 
 | The user wants | Read |
 |---|---|
-| A lorebook / worldbook, entries, keys, timing, Outlets | `references/lorebooks.md` |
+| A lorebook / worldbook, entries, keys, timing, Outlets, entry reference images, decision pictures, cover pictures, Lorebook Sets | `references/lorebooks.md` |
 | A character card, persona, or group | `references/characters-personas.md` |
 | A character identity sheet, facial-expression portraits, matching full-body portraits, sprite filenames, or a portable portrait package | `references/portrait-workflow.md` and, when packaging a native character file, `references/characters-personas.md` |
 | A PNGTuber, mesh/VRM/MMD/GLB/FBX avatar, blink/talk faces, avatar settings, or .mavatar/.save/.vrm/.vrma/.pmx/.vmd/.glb/.fbx files | `references/avatars.md` |

@@ -126,6 +126,25 @@
         "tag": "weather"
       },
       {
+        "name": "Ash-wraith",
+        "description": "Keyed on text, and also triggered when the newest chat picture shows one (needs a picture-reading Decision model; otherwise the statement is asked with text alone).",
+        "content": "Ash-wraiths are man-high eddies of falling ash that hold a shape for a few breaths. They follow warmth and scatter at running water.",
+        "keys": ["ash-wraith", "wraith"],
+        "enabled": true,
+        "constant": false,
+        "selective": false,
+        "position": 0,
+        "order": 120,
+        "sticky": 2,
+        "decisionMode": "trigger",
+        "decisionStatement": "The newest picture in the chat shows an ash-wraith or a person-shaped column of falling ash.",
+        "decisionPictures": 1,
+        "decisionMediaWithin": 2,
+        "images": [],
+        "folderId": null,
+        "tag": "creature"
+      },
+      {
         "name": "Vale narration rules",
         "description": "Delivered through an Outlet macro instead of injected automatically.",
         "content": "Never name the thing behind the mill door. Describe ash by its effect on surfaces, not by repeating the word.",

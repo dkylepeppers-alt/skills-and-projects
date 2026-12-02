@@ -1,10 +1,10 @@
 # Templates
 
-The six content templates below pass against **Engine v2.5.2** at `fc0333c3fe978cda5e0b919bd6faec985901704e` (Zod 4). The map hierarchy profile also passes the companion Agents model at `ffde8ea4035868c064eb3b2ffd675f1f807c57ed`, loaded through the validator's Zod 4 bridge shim. The two extension templates pass the Engine's extension importer, schema and `scripts/lint-extension.mjs`, and run in `scripts/marinara-extension-stub.mjs` (see `scripts/test-extension-tools.mjs`). The agent-package template passes the package-manifest and agent-definition checks. Replace content while preserving each format's actual shape; run the validator after edits.
+The six content templates below pass against **Engine v2.5.2** at `fc0333c3fe978cda5e0b919bd6faec985901704e` (Zod 4). The lorebook template also passes **Engine v2.5.3** at `6e367fca698cc50a97bc42305a46d42a70f66228`; its `decisionPictures` / `decisionMediaWithin` fields are v2.5.3 features that v2.5.2 strips on parse. The map hierarchy profile also passes the companion Agents model at `ffde8ea4035868c064eb3b2ffd675f1f807c57ed`, loaded through the validator's Zod 4 bridge shim. The two extension templates pass the Engine's extension importer, schema and `scripts/lint-extension.mjs`, and run in `scripts/marinara-extension-stub.mjs` (see `scripts/test-extension-tools.mjs`). The agent-package template passes the package-manifest and agent-definition checks. Replace content while preserving each format's actual shape; run the validator after edits.
 
 | File | What it demonstrates |
 |---|---|
-| `lorebook.marinara.json` | Native envelope, nested folders, recursion keys, weighted exclusion group and Outlet. |
+| `lorebook.marinara.json` | Native envelope, nested folders, recursion keys, weighted exclusion group, picture-aware decision trigger and Outlet. |
 | `character.marinara.json` | V2 card with Marinara extensions, macros and example dialogue. |
 | `persona.marinara.json` | Native persona with fields read by persona macros. |
 | `map-template.json` | Eight locations, emoji icons, three child presentation styles, layers, hidden link and model memory. |

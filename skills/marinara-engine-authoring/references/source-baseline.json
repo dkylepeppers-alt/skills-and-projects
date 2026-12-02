@@ -17,5 +17,17 @@
     "zod": "4.6.7",
     "tsx": "4.20.6",
     "scope": "Source schemas and parsers, native import/export contract audit, CLI regressions; not a live application import test. Map hierarchy profiles load through the bridge Zod 4 shim (World Maps 1.8.0 still calls Zod 3 .innerType())."
-  }
+  },
+  "partialAudits": [
+    {
+      "checkedOn": "2026-12-02",
+      "repository": "Pasta-Devs/Marinara-Engine",
+      "release": "v2.5.3",
+      "commit": "6e367fca698cc50a97bc42305a46d42a70f66228",
+      "url": "https://github.com/Pasta-Devs/Marinara-Engine/tree/6e367fca698cc50a97bc42305a46d42a70f66228",
+      "storageFormat": 11,
+      "scope": "Lorebooks only: references/lorebooks.md, templates/lorebook.marinara.json, and the lorebook notes in export-envelopes.md and macros.md, reconciled against the v2.5.2..v2.5.3 diff of the lorebook schema, types, native and SillyTavern importers, export routes, scan orchestration, prompt injector, image delivery, prompt-order utility, docs/lorebooks and the 2.5.3 changelog. Other references remain at the v2.5.2 baseline.",
+      "validation": "Lorebook template passes validate-artifact.ts against v2.5.3 and v2.5.2; test-validate-artifact.mjs 35/35 against both, with the pinned Agents commit. Not a live application import test."
+    }
+  ]
 }

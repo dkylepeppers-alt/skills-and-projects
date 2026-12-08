@@ -15,16 +15,17 @@ Target: **Marinara Engine v2.5.3** (`6e367fca698cc50a97bc42305a46d42a70f66228`).
 | `build.mjs` | Builds `build/`; `--release X.Y.Z` also writes `releases/vX.Y.Z/` with `SHA256SUMS` |
 | `tests/` | Node unit tests and a Chromium end-to-end check against a mock Engine |
 | `releases/v1.0.0/` | The files as uploaded before any change here (recorded baseline) |
-| `releases/v1.1.0/` | Current release |
+| `releases/v1.1.0/` | First release of the changes below (superseded) |
+| `releases/v1.1.1/` | Current release: 1.1.0 plus review fixes |
 
 ## Install
 
 1. **Extension.** Full page access only stays on for **External Extensions**. A Personal Extension that asks for
    it is switched back off at restart (Engine changelog #8113). Start the server with
    `ENABLE_EXTERNAL_EXTENSIONS=true`, turn on External Extensions in **Settings → Danger Zone**, then use
-   **Import Extension Folder** on `releases/v1.1.0/Command-X/`. Approve the content hash and enable it.
+   **Import Extension Folder** on `releases/v1.1.1/Command-X/`. Approve the content hash and enable it.
    `Command-X.personal-extension.zip` holds the same three files in the Engine's own export layout.
-2. **Lorebook.** **Lorebooks → Import** `releases/v1.1.0/Command-X.marinara.json`, then assign it to the chats or
+2. **Lorebook.** **Lorebooks → Import** `releases/v1.1.1/Command-X.marinara.json`, then assign it to the chats or
    characters that use Command-X. It keeps the same IDs as 1.0.0, so importing over the old copy updates it.
 3. Open the panel with the Command-X button or **Alt+Shift+X**.
 
@@ -42,9 +43,9 @@ Target: **Marinara Engine v2.5.3** (`6e367fca698cc50a97bc42305a46d42a70f66228`).
 - **Send and Fill.** Send refuses while the chat box has a draft in it, so nothing extra rides along unseen.
   Fill puts the lines in the chat box (after any draft) without sending.
 - **Macro guard.** Field text has its braces removed. Text the Engine would read as one of its own macros
-  (`{{user}}`, `{{character}}`, `{{random:…}}`, a card reference, a leading `#`, `/` or `@`, and the rest) is
-  refused with a message. A single word gets a soft warning: a preset or chat variable with that name would
-  replace it. For the same reason, don't create preset or chat variables named `COMMAND`, `BELIEVE`, `FORGET`,
+  (`{{user}}`, `{{character}}`, `{{random:…}}`, `{{banned …}}`, a card reference, a leading `#`, `/` or `@`, and
+  the rest) is refused with a message. A single word gets a soft warning: a preset or chat variable with that
+  name would replace it. For the same reason, don't create preset or chat variables named `COMMAND`, `BELIEVE`, `FORGET`,
   `THOUGHT` or `EMOTION`.
 
 ## Active-effects record
@@ -55,13 +56,19 @@ lorebook the chat owns, `Command-X effects — <chat name>`:
 
 - One locked, always-on entry per recipient, so the Lorebook Keeper agent leaves it alone. A card's entry is
   limited to that character's turns. In a Merged group everyone shares one prompt, so everyone sees it.
-- Beliefs are listed as held. A forgotten stretch is recorded with the last lines of the latest message as its end
-  point.
+- Beliefs are listed as held; sending one again moves it to the end, after anything it contradicted. A forgotten
+  stretch is recorded with the last lines of the latest message as its end point.
+- Only what reached its recipient is recorded. A whisper the app rejected records nothing, and its message never
+  expires.
+- Nothing is dropped automatically, and the book has no token cap (`tokenBudget` 0), so a long record is never cut
+  from the prompt. Past 12 items in a list the panel suggests removing what no longer applies.
 - The panel's **Active effects** list shows each one with a remove button, plus one to clear a person. Removing a
-  person's last effect deletes their entry. If a write fails, the panel says so and offers Retry.
+  person's last effect deletes their entry. If a write fails, the panel says so and offers Retry; entries already
+  written are kept, so Retry never duplicates them.
 
 **Expire sent commands** hides a sent message from the AI after a number of replies. It never hides a message
-that has visible text, and hides one holding a BELIEVE or FORGET only once the record has it.
+that has visible text, and hides one holding a BELIEVE or FORGET only once the record has it. An expiry queue
+saved by 1.0.0 is discarded on upgrade, because it was built without these rules.
 
 ## Lorebook
 

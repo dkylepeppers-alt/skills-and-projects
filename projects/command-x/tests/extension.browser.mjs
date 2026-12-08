@@ -34,6 +34,7 @@ const guided = [];
 const books = new Map();
 const entries = new Map();
 const writes = [];
+const failures = { entryFor: null, whisperTo: null };
 let seq = 0;
 
 const unescape = (value) => value.replace(/\\(["\\])/g, "$1");
@@ -45,11 +46,15 @@ function postMessage(raw) {
   }
   const quiet = raw.startsWith("/send ");
   const content = quiet ? raw.slice("/send ".length) : raw;
-  const activity = [...content.matchAll(/\[whisper: character="((?:\\.|[^"\\])*)" text="((?:\\.|[^"\\])*)"\]/g)].map((m) => ({
-    command: { type: "whisper", character: unescape(m[1]), text: unescape(m[2]) },
-    raw: m[0],
-    whisperRecipient: { kind: "character", id: unescape(m[1]) === "Mia" ? "c1" : "c2" },
-  }));
+  const activity = [...content.matchAll(/\[whisper: character="((?:\\.|[^"\\])*)" text="((?:\\.|[^"\\])*)"\]/g)].map((m) =>
+    unescape(m[1]) === failures.whisperTo
+      ? { command: { type: "whisper", character: unescape(m[1]), text: unescape(m[2]) }, raw: m[0], error: "roleplay.commands.errors.whisperRecipient" }
+      : {
+          command: { type: "whisper", character: unescape(m[1]), text: unescape(m[2]) },
+          raw: m[0],
+          whisperRecipient: { kind: "character", id: unescape(m[1]) === "Mia" ? "c1" : "c2" },
+        },
+  );
   messages.push({ id: `m${++seq}`, role: "user", content, extra: JSON.stringify({ roleplayCommandActivity: activity }) });
   if (!quiet) messages.push({ id: `m${++seq}`, role: "assistant", content: "A reply." });
 }
@@ -111,8 +116,16 @@ document.querySelector(".mari-chat-send-btn").addEventListener("click", () => {
   }
   let m = path.match(/^\/api\/lorebooks\/([^/]+)$/);
   if (m && req.method === "GET") return books.has(m[1]) ? json(res, books.get(m[1])) : json(res, { error: "Lorebook not found" }, 404);
+  if (m && req.method === "PATCH") {
+    books.set(m[1], { ...books.get(m[1]), ...JSON.parse(body) });
+    return json(res, books.get(m[1]));
+  }
   m = path.match(/^\/api\/lorebooks\/([^/]+)\/entries$/);
   if (m && req.method === "POST") {
+    if (failures.entryFor && JSON.parse(body).name.endsWith(failures.entryFor)) {
+      failures.entryFor = null;
+      return json(res, { error: "disk full" }, 500);
+    }
     const entry = { id: `entry${++seq}`, lorebookId: m[1], ...JSON.parse(body) };
     entries.set(entry.id, entry);
     return json(res, entry);
@@ -278,10 +291,48 @@ assert.equal(writes.filter((write) => write.method === "DELETE").length, 1);
 assert.equal(entries.size, 0);
 await panel.locator(".cx-effects[hidden]").waitFor({ state: "attached" });
 
+// A book made before 1.1.1 still has the default 2048-token cap; the next write lifts it. Entries are written in
+// contact order: Jon's succeeds, Mia's fails. Jon's entry id is kept, so Retry patches it instead of duplicating it.
+const bookId = [...books.keys()][0];
+books.set(bookId, { ...books.get(bookId), tokenBudget: 2048 });
+failures.entryFor = "Mia";
+await contact("Mia").click();
+await contact("Jon").click();
+await field("Belief: Belief").fill("the door is locked");
+await panel.getByRole("button", { name: "Send" }).click();
+await page.waitForFunction(() => {
+  const people = window.__storage?.effectsByChat?.chat1?.recipients ?? {};
+  return people.jon?.entryId && people.mia && !people.mia.entryId;
+}, null, { timeout: 15000 });
+await page.getByRole("button", { name: "Command-X", exact: true }).click();
+await panel.locator(".cx-effects-error").waitFor();
+assert.equal(books.get(bookId).tokenBudget, 0);
+assert.ok(writes.some((write) => write.method === "PATCH" && write.path === `/api/lorebooks/${bookId}` && write.body.tokenBudget === 0));
+assert.equal(entries.size, 1, "Jon's entry was written before Mia's failed");
+const jonEntry = await page.evaluate(() => window.__storage.effectsByChat.chat1.recipients.jon.entryId);
+assert.ok(entries.has(jonEntry), "the written entry is remembered");
+await panel.getByRole("button", { name: "Retry" }).click();
+await page.waitForFunction(() => window.__storage?.effectsByChat?.chat1?.recipients?.mia?.entryId, null, { timeout: 15000 });
+assert.equal(entries.size, 2, "no duplicate for Jon");
+assert.ok(entries.has(jonEntry));
+
+// A whisper the app rejects is not recorded.
+failures.whisperTo = "Jon";
+await contact("Jon").click();
+await field("Belief: Belief").fill("the ship sails at dawn");
+await panel.getByRole("button", { name: "Send" }).click();
+await page.waitForFunction(() => /Whisper not delivered: Jon/.test(document.querySelector(".cx-status")?.textContent ?? ""), null, { timeout: 15000 });
+await page.waitForTimeout(300);
+assert.doesNotMatch(entries.get(jonEntry).content, /ship sails/);
+assert.equal(await page.evaluate(() => window.__storage.effectsByChat.chat1.recipients.jon.beliefs.length), 1);
+
 // Cleanup removes everything the extension added.
 await page.evaluate(async () => window.__cleanup());
 assert.equal(await page.locator(".cx-launcher, .cx-root").count(), 0);
-assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
+// The one expected console error is the browser logging the mock's deliberate 500 for Mia's entry.
+const expected500 = (text) => /status of 500/.test(text);
+assert.equal(errors.filter(expected500).length, 1);
+assert.deepEqual(errors.filter((text) => !expected500(text)), [], `page errors: ${errors.join("; ")}`);
 
 await browser.close();
 server.close();

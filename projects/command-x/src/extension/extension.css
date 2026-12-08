@@ -943,7 +943,7 @@
   }
 }
 
-/* ── command sets, warnings, active effects (1.1.0) ───────────── */
+/* ── command sets, warnings, active effects (1.1.0+) ──────────── */
 .cx-sets {
   display: flex;
   flex-wrap: wrap;

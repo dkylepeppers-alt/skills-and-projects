@@ -537,11 +537,10 @@ const state = {
         ? Math.min(savedExpire.replies, EXPIRE_MAX_REPLIES)
         : EXPIRE_DEFAULT_REPLIES,
   },
-  expiring: Array.isArray(saved?.expiring) ? saved.expiring.filter((item) => item && item.chatId && item.messageId) : [],
+  // A queue from 1.0.0 (no format marker) was built without today's eligibility rules, so it is dropped.
+  expiring: loadExpiring(saved, savedExpire.enabled === true),
   recordEffects: saved?.recordEffects !== false, // the active-effects record, on unless turned off
 };
-// Expiry turned off drops its queue, so turning it back on later never hides old messages by surprise.
-if (!state.expire.enabled) state.expiring = [];
 
 let saveTimer = null;
 function persist() {
@@ -564,6 +563,7 @@ function persist() {
         picks: state.picks,
         expire: state.expire,
         expiring: state.expiring,
+        expiringFormat: EXPIRING_FORMAT,
         launcher: state.launcher,
       })
       .catch((error) => marinara.log.warn("storage save failed", error));
@@ -1416,6 +1416,9 @@ function renderEffects() {
           ...recipient.beliefs.map((belief) => item(key, belief, `believes: ${belief.text}`)),
           ...recipient.forgets.map((forget) => item(key, forget, `forgot: ${forget.text}`)),
         ]),
+        recipient.beliefs.length > EFFECTS_LONG_LIST || recipient.forgets.length > EFFECTS_LONG_LIST
+          ? el("div", { class: "cx-muted cx-effect-note", text: "A long list. Remove what no longer applies; nothing is dropped on its own." })
+          : null,
       ]),
     ),
   );
@@ -1521,7 +1524,11 @@ async function ensureEffectsBook(chatId, record) {
   if (record.bookId) {
     try {
       const book = await getJson(`/lorebooks/${encodeURIComponent(record.bookId)}`);
-      if (book && book.id) return { bookId: record.bookId, fresh: false };
+      if (book && book.id) {
+        // Books made before 1.1.1 kept the default 2048-token cap; lift it so long records are never cut.
+        if (book.tokenBudget !== 0) await sendJson("PATCH", `/lorebooks/${encodeURIComponent(record.bookId)}`, { tokenBudget: 0 });
+        return { bookId: record.bookId, fresh: false };
+      }
     } catch (error) {
       if (error?.status !== 404) throw error;
     }
@@ -1539,6 +1546,16 @@ async function syncEffects(chatId, keys) {
   const { bookId, fresh } = await ensureEffectsBook(chatId, record);
   const todo = fresh ? Object.keys(record.recipients) : [...keys];
   const base = `/lorebooks/${encodeURIComponent(bookId)}/entries`;
+  try {
+    await writeEffectEntries(record, todo, base);
+  } finally {
+    // Saved even when a later write fails, so the book and entries already written are reused on Retry.
+    state.effectsByChat = { ...state.effectsByChat, [chatId]: record };
+    persist();
+  }
+}
+
+async function writeEffectEntries(record, todo, base) {
   for (const key of todo) {
     const recipient = record.recipients[key];
     if (!recipient) continue;
@@ -1565,8 +1582,6 @@ async function syncEffects(chatId, keys) {
     if (!created || typeof created.id !== "string") throw new Error("the app returned no entry id");
     recipient.entryId = created.id;
   }
-  state.effectsByChat = { ...state.effectsByChat, [chatId]: record };
-  persist();
 }
 
 function effectsFailed(error) {
@@ -1582,8 +1597,11 @@ function recordEffects(chatId, items, anchor) {
     const { record, changed } = addEffects(state.effectsByChat[chatId], items, { at: new Date().toISOString(), anchor });
     state.effectsByChat = { ...state.effectsByChat, [chatId]: record };
     persist();
+    // Every recipient this send addressed is written, changed or not, so an entry lost to an earlier failure
+    // or deleted in the app is restored before the message may expire.
+    const keys = new Set([...changed, ...items.map((item) => item.key)]);
     try {
-      await syncEffects(chatId, changed);
+      await syncEffects(chatId, keys);
       state.effectsError = "";
       return true;
     } catch (error) {
@@ -1726,6 +1744,7 @@ async function submit(send) {
   const sets = setSpecs();
   const specs = sets.flatMap((set) => set.specs);
   const lasting = lastingItems(sets);
+  const whispered = whisperRouting();
   const visible = state.visibleText.trim();
   const expected = {
     whispers: lines.filter((line) => isWhisperLine(line)),
@@ -1766,7 +1785,9 @@ async function submit(send) {
       const confirmed = saved || (await findSentMessage(chatId, afterId, expected));
       if (result.ok) reportDelivery(confirmed, expected);
       if (confirmed) {
-        const recorded = await recordEffects(chatId, lasting, before?.content ?? "");
+        // Only what reached its recipient is recorded; a failed whisper leaves its message unexpired.
+        const reached = deliveredLasting(lasting, { whisper: whispered, extra: parseMaybeJson(confirmed.extra, {}) || {} });
+        const recorded = (await recordEffects(chatId, reached.items, before?.content ?? "")) && reached.dropped === 0;
         if (expiryEligible({ types: specs.map((spec) => spec.type), visibleText: visible, recorded })) trackExpiring(chatId, confirmed.id);
       }
     }

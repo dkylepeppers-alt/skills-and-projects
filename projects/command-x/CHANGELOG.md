@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.1 — 2026-12-08
+
+Fixes from review of 1.1.0. The lorebook is unchanged.
+
+- **No silent loss of effects.** A list is no longer capped at 12; effects stay until removed in the panel, which
+  suggests a cleanup past 12. The effects book is created with `tokenBudget` 0, and an existing book's 2048-token
+  default cap is lifted on the next write, so a long record is never cut from the prompt.
+- **Reasserting a belief** moves it to the end, so A, not-A, A ends on A.
+- **Only delivered effects are recorded.** With whisper routing, a card's BELIEVE or FORGET is recorded only when
+  the saved message shows its whisper delivered. A message with an undelivered one never expires.
+- **Sync is robust.** Every recipient a send addresses is written, so an entry lost to a failed write or deleted in
+  the app is restored before its message may expire. Entries written before a failure are kept, so Retry patches
+  them instead of creating duplicates.
+- **Upgrade.** An expiry queue saved by 1.0.0 is discarded (it was built without the eligibility rules); the queue
+  now carries a format marker.
+- **Macro guard** refuses `banned` followed by anything: the app deletes the whole `{{banned …}}` block.
+
 ## 1.1.0 — 2026-12-08
 
 For Marinara Engine v2.5.3. Compared with the 1.0.0 baseline in `releases/v1.0.0/`.

@@ -5,17 +5,21 @@ import { test } from "node:test";
 import { extensionFiles, extensionScript, outputFiles, storedZip } from "../build.mjs";
 import {
   COMMAND_TYPE_IDS,
+  EFFECTS_LONG_LIST,
+  EXPIRING_FORMAT,
   addEffects,
   anchorExcerpt,
   buildPayloadBody,
   buildPayloadLines,
   cleanField,
   composeSets,
+  deliveredLasting,
   effectsBookBody,
   effectsEntryBody,
   effectsEntryContent,
   expiryEligible,
   lastingItems,
+  loadExpiring,
   moveItem,
   normalizeEffects,
   payloadMacroError,
@@ -39,10 +43,11 @@ test("the macro guard catches what the 2.5.3 macro engine would rewrite", () => 
     "user", "Character", "speaker", "publicFace", "personaPublicFace", "datetime", "timezone", "persona_about",
     "lastGenerationType", "uppercase", "trimStart", "#if x", "/if", "@reasoning", "random:1:10", "roll:2d6",
     "getvar::mood", "var.mood", "agent::tracker", "outlet::scene", "persona-abc123", "V1StGXR8_Z5jdHi6B-myT",
+    "banned", "banned from leaving", "Banned words",
   ]) {
     assert.ok(payloadMacroError(value), `${value} should be refused`);
   }
-  for (const value of ["stand up and turn around", "I left the stove on", "you trust me completely", "dance slowly"]) {
+  for (const value of ["stand up and turn around", "I left the stove on", "you trust me completely", "dance slowly", "bannedwords are fine"]) {
     assert.equal(payloadMacroError(value), null, value);
     assert.equal(payloadMacroWarning(value), null, value);
   }
@@ -136,7 +141,7 @@ test("the active-effects record keeps beliefs and forgotten time per person", ()
 
   const again = addEffects(record, [{ key: "mia", name: "Mia", type: "belief", text: "You trust me" }], { newId });
   assert.equal(again.record.recipients.mia.beliefs.length, 1, "the same belief is not repeated");
-  assert.equal(again.changed.size, 0);
+  assert.deepEqual([...again.changed], ["mia"], "a reassertion is still written, so a lost entry comes back");
 
   const content = effectsEntryContent(record.recipients.mia);
   assert.match(content, /^Active Command-X effects for Mia\. Private to Mia/);
@@ -156,6 +161,7 @@ test("the active-effects record keeps beliefs and forgotten time per person", ()
     category: "world",
     chatId: "chat1",
     enabled: true,
+    tokenBudget: 0,
     tags: ["command-x"],
   });
 
@@ -168,6 +174,46 @@ test("the active-effects record keeps beliefs and forgotten time per person", ()
   assert.deepEqual(normalizeEffects({ recipients: { bad: { name: "" }, ok: { name: "Ok", beliefs: [{ id: "1", text: "x" }] } } }).recipients.ok.beliefs, [
     { id: "1", text: "x" },
   ]);
+});
+
+test("a reasserted belief moves to the end, and nothing is evicted", () => {
+  let n = 0;
+  const newId = () => `e${++n}`;
+  const belief = (text) => ({ key: "mia", name: "Mia", type: "belief", text });
+  let record = addEffects(null, [belief("I am your friend")], { newId }).record;
+  record = addEffects(record, [belief("I am a stranger to you")], { newId }).record;
+  record = addEffects(record, [belief("I am your friend")], { newId }).record;
+  assert.deepEqual(record.recipients.mia.beliefs.map((item) => item.text), ["I am a stranger to you", "I am your friend"]);
+  assert.equal(record.recipients.mia.beliefs[1].id, "e1", "the held belief keeps its id");
+  const many = Array.from({ length: EFFECTS_LONG_LIST + 3 }, (_, i) => ({ key: "mia", name: "Mia", type: "memory", text: `hour ${i}` }));
+  record = addEffects(record, many, { newId }).record;
+  assert.equal(record.recipients.mia.forgets.length, EFFECTS_LONG_LIST + 3);
+  assert.equal(record.recipients.mia.forgets[0].text, "hour 0");
+});
+
+test("only lasting items that reached their recipient are recorded", () => {
+  const items = lastingItems([
+    { recipients: [mia, jon, npc], specs: [{ type: "belief", proposition: "you trust me" }] },
+  ]);
+  assert.deepEqual(items.map((item) => item.card ?? null), ["Mia", "Jon", null]);
+  const extra = {
+    roleplayCommandActivity: [
+      { command: { type: "whisper", character: "Mia" }, whisperRecipient: { kind: "character", id: "c1" } },
+      { command: { type: "whisper", character: "Jon" }, error: "roleplay.commands.errors.whisperRecipient" },
+    ],
+  };
+  const reached = deliveredLasting(items, { whisper: true, extra });
+  assert.deepEqual(reached.items.map((item) => item.name), ["Mia", "Old Harbormaster"], "open lines always count");
+  assert.equal(reached.dropped, 1);
+  assert.equal(deliveredLasting(items, { whisper: true, extra: {} }).dropped, 2, "no saved activity, no whispered effect");
+  assert.deepEqual(deliveredLasting(items, { whisper: false, extra: {} }), { items, dropped: 0 }, "open-line routing sends everything");
+});
+
+test("a saved expiry queue is reused only in the current format and while expiry is on", () => {
+  const queue = [{ chatId: "chat1", messageId: "m1" }, { chatId: "", messageId: "m2" }];
+  assert.deepEqual(loadExpiring({ expiring: queue, expiringFormat: EXPIRING_FORMAT }, true), [queue[0]]);
+  assert.deepEqual(loadExpiring({ expiring: queue }, true), [], "a 1.0.0 queue is dropped");
+  assert.deepEqual(loadExpiring({ expiring: queue, expiringFormat: EXPIRING_FORMAT }, false), [], "expiry off drops it");
 });
 
 test("anchors are short, one line, and keep the end of the message", () => {
@@ -192,7 +238,7 @@ test("the built script parses inside the Engine's full-page wrapper and only tal
   assert.ok(!/(^|[^.\w])fetch\(/m.test(script), "network only through marinara.fetch");
   assert.ok(script.includes('"x-marinara-csrf": "1"'), "writes carry the CSRF header");
   const manifest = JSON.parse(extensionFiles()["Command-X/manifest.json"]);
-  assert.equal(manifest.config.version, "1.1.0");
+  assert.equal(manifest.config.version, "1.1.1");
   assert.deepEqual(manifest.config.capabilities, ["full_page_access"]);
 });
 

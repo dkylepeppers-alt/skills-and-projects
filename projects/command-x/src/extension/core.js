@@ -59,6 +59,8 @@ export function payloadMacroError(value) {
   const reworded = `The app reads {{${v}}} as its own macro. Reword it.`;
   if (APP_MACRO_NAMES.has(lower)) return reworded;
   if (/^[#/@]/.test(v)) return `A command can't start with "${v[0]}": the app reads {{${v[0]}…}} as macro syntax.`;
+  // {{banned …}} is a content-filter macro: the app deletes the whole block, whatever follows the word.
+  if (/^banned(\s|$)/i.test(v)) return reworded;
   if (v.includes("::") || MACRO_PREFIX.test(v) || CARD_REFERENCE.test(v)) return reworded;
   return null;
 }
@@ -299,6 +301,19 @@ export function whisperResults(extra) {
   return { delivered, failed };
 }
 
+/**
+ * The lasting items that actually reached their recipient. With whisper routing on, a card recipient's items count
+ * only when the saved message shows a delivered whisper to that card; open-line items always count.
+ * Returns { items, dropped } where dropped is the number of items left out.
+ */
+export function deliveredLasting(items, { whisper = false, extra = null } = {}) {
+  const list = Array.isArray(items) ? items : [];
+  if (!whisper) return { items: list, dropped: 0 };
+  const delivered = new Set(whisperResults(extra).delivered.map((name) => lookupKey(name)));
+  const kept = list.filter((item) => !item.card || delivered.has(lookupKey(item.card)));
+  return { items: kept, dropped: list.length - kept.length };
+}
+
 // ── Recipient merge ───────────────────────────────────────────────────────────
 // Source rank: the lower one is canonical when two sources name the same person.
 export const SOURCE_RANK = Object.freeze({ chat: 0, tracker: 1, npc: 2, lore: 3, added: 4 });
@@ -427,7 +442,8 @@ export function lorebookTiedToChat(book, { chatId, characterIds = [], activeLore
 // A per-chat record: { bookId, recipients: { [key]: { name, cardId, entryId, beliefs: [...], forgets: [...] } } }.
 // The panel writes one locked, constant entry per recipient into a lorebook owned by the chat, limited to that
 // card's turns when the recipient is a card (lorebook entry characterFilter "include").
-export const EFFECTS_PER_LIST = 12;
+// Effects are never dropped automatically; past this many in one list the panel suggests clearing old ones.
+export const EFFECTS_LONG_LIST = 12;
 const ANCHOR_CHARS = 160;
 
 /** The end of a message, cleaned to one line, for "before this moment: …" anchors. */
@@ -441,7 +457,7 @@ export function anchorExcerpt(text, limit = ANCHOR_CHARS) {
   return clean.length > limit ? `…${clean.slice(clean.length - limit).replace(/^\S*\s/, "")}` : clean;
 }
 
-/** Lasting items from composed sets: [{ key, name, cardId?, type, text }] for each belief and forget per recipient. */
+/** Lasting items from composed sets: [{ key, name, card?, cardId?, type, text }] for each belief and forget per recipient. */
 export function lastingItems(sets) {
   const out = [];
   for (const set of Array.isArray(sets) ? sets : []) {
@@ -453,6 +469,7 @@ export function lastingItems(sets) {
         out.push({
           key: nameTokens(recipient.name).join(" "),
           name: recipient.name,
+          ...(recipient.card ? { card: recipient.card } : {}),
           ...(recipient.cardId ? { cardId: recipient.cardId } : {}),
           type: spec.type,
           text,
@@ -482,8 +499,9 @@ export function normalizeEffects(value) {
 }
 
 /**
- * Adds lasting items to a record. A belief already held word-for-word is not repeated. Each list keeps the newest
- * EFFECTS_PER_LIST. Returns { record, changed: Set of recipient keys }.
+ * Adds lasting items to a record. A belief already held word-for-word moves to the end instead of repeating, so
+ * A, not-A, A leaves A last. Nothing is evicted: effects stay until removed in the panel.
+ * Returns { record, changed: Set of recipient keys }.
  */
 export function addEffects(record, items, { at = "", anchor = "", newId = () => Math.random().toString(36).slice(2, 10) } = {}) {
   const next = normalizeEffects(record ?? emptyRecord());
@@ -494,10 +512,11 @@ export function addEffects(record, items, { at = "", anchor = "", newId = () => 
     const recipient = { ...current, name: cleanField(item.name) || current.name, cardId: item.cardId || current.cardId };
     const text = cleanField(item.text);
     if (item.type === "belief") {
-      if (recipient.beliefs.some((belief) => belief.text.toLowerCase() === text.toLowerCase())) continue;
-      recipient.beliefs = [...recipient.beliefs, { id: newId(), text, at }].slice(-EFFECTS_PER_LIST);
+      const same = (belief) => belief.text.toLowerCase() === text.toLowerCase();
+      const held = recipient.beliefs.find(same);
+      recipient.beliefs = [...recipient.beliefs.filter((belief) => !same(belief)), held ? { ...held, at } : { id: newId(), text, at }];
     } else {
-      recipient.forgets = [...recipient.forgets, { id: newId(), text, anchor: anchorExcerpt(anchor), at }].slice(-EFFECTS_PER_LIST);
+      recipient.forgets = [...recipient.forgets, { id: newId(), text, anchor: anchorExcerpt(anchor), at }];
     }
     next.recipients[item.key] = recipient;
     changed.add(item.key);
@@ -571,6 +590,8 @@ export function effectsBookBody(chatId, chatName) {
     category: "world",
     chatId,
     enabled: true,
+    // The schema default is a 2048-token cap per book, which a long record could exceed; 0 means no cap.
+    tokenBudget: 0,
     tags: ["command-x"],
   };
 }
@@ -588,6 +609,12 @@ export function expiryEligible({ types = [], visibleText = "", recorded = false 
 
 // ── Storage housekeeping ─────────────────────────────────────────────────────
 export const CHAT_MEMORY_LIMIT = 60;
+/** Format of the saved expiry queue. Queues from 1.0.0 carry no format and were built without expiryEligible. */
+export const EXPIRING_FORMAT = 2;
+export function loadExpiring(saved, enabled) {
+  if (!enabled || saved?.expiringFormat !== EXPIRING_FORMAT || !Array.isArray(saved?.expiring)) return [];
+  return saved.expiring.filter((item) => item && item.chatId && item.messageId);
+}
 /**
  * Keeps per-chat maps to the most recently used chats. touched: { [chatId]: ms }. Returns pruned copies.
  * Chats not in `touched` count as oldest.

@@ -29,5 +29,8 @@ projects/nevermore/checks/*-results.json
 # Gallery Illustrator extension ZIP in its release (verified by SHA256SUMS)
 !projects/gallery-illustrator/releases/*/gallery-reference-pool.personal-extension.zip
 
+# Command-X extension ZIP in its release (verified by SHA256SUMS)
+!projects/command-x/releases/*/Command-X.personal-extension.zip
+
 # Immutable nativity workshop release packages (verified by SHA256SUMS)
 !projects/nativity-barn/releases/*/nativity-workshop-*.zip

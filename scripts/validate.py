@@ -70,7 +70,10 @@ def main():
     subprocess.run(['node', '--test', 'projects/gallery-illustrator/tests/agent.test.mjs',
                     'projects/gallery-illustrator/tests/extension.test.mjs'], cwd=ROOT, check=True)
     verify_checksums(PROJECT.parent / 'gallery-illustrator/releases/v1.0.0')
-    print(f'PASS: {count} JSON files; three skills; wood-stereotomy geometry tests; release checksums; 79 locations; 82 images; extension tools; life sim cheats; intoxication agent; character voice agent; gallery illustrator.')
+    subprocess.run(['node', '--test', 'projects/command-x/tests/core.test.mjs'], cwd=ROOT, check=True)
+    for version in ['v1.0.0', 'v1.1.0']:
+        verify_checksums(PROJECT.parent / 'command-x/releases' / version)
+    print(f'PASS: {count} JSON files; three skills; wood-stereotomy geometry tests; release checksums; 79 locations; 82 images; extension tools; life sim cheats; intoxication agent; character voice agent; gallery illustrator; command-x.')
     print('Scope: local structural and integrity checks. No live app import or upstream source check in this command.')
 
 

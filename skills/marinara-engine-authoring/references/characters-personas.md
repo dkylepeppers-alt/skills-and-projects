@@ -1,6 +1,6 @@
 # Characters and personas
 
-Checked against Engine **v2.5.2**, commit `fc0333c3fe978cda5e0b919bd6faec985901704e`, 2026-11-06. Release notes: [v2.5.2](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.2) and [v2.5.1](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.1).
+Checked against Engine **v2.5.3**, commit `6e367fca698cc50a97bc42305a46d42a70f66228`, 2026-11-29. Release notes: [v2.5.3](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.3), [v2.5.2](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.2) and [v2.5.1](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.1).
 
 Schemas: `packages/shared/src/schemas/character.schema.ts`, `persona.schema.ts`. Templates: `templates/character.marinara.json`, `templates/persona.marinara.json` (both parsed by the real schemas).
 
@@ -22,11 +22,13 @@ Marinara's card is `chara_card_v2` with `spec_version: "2.0"`. The `data` object
 | `depth_prompt` | `{ prompt: "", depth: 4, role: "system" }` | a per-card note injected at depth |
 | `backstory` | `""` | Marinara field, surfaced by `{{backstory}}` |
 | `appearance` | `""` | Marinara field, surfaced by `{{appearance}}` |
-| `imageAppearanceEnabled`, `imageAppearance` | optional | when enabled, image prompts use `imageAppearance` instead of `appearance` — for a visual description that differs from the prose one |
+| `imageAppearanceEnabled`, `imageAppearance` | optional | when enabled, image prompts use `imageAppearance` instead of `appearance` — for a visual description that differs from the prose one. In the app this is the **Image tags** tab of **Appearance** (beside **Prose**), with **Use for image prompts** as the switch; field names are unchanged |
+| `publicFace` | optional | **Public Face**: what others know about the character. Never sent as part of the card; it reaches the prompt only through `{{publicFace}}` / `{{<ID>.publicFace}}`, an agent's **Public Face** context source, Impersonate's **Send Public Faces** (name plus Public Face only), or the group-chat **Others' Public Faces** switch (Chat Settings → Group Chat, off by default; adds other active characters' Public Faces to each Individual-mode turn) |
+| `nameAliases` | optional | **Other names** (string array), on the Metadata tab |
 | `versioningEnabled` | `true` | keep card revisions and bump the visible version on edit |
 | `convoDisplayName`, `convoDisplayNameInCard`, `aboutMe`, `convoBehavior` | optional | Conversation mode only |
 | `onboarding` | optional | Interactive persona/card questions; absent or disabled means no onboarding. See the concrete contract below |
-| `cardFieldAlternatives` | optional | Per-chat replacements for one prose field: `[{ id, field, value, chatIds[] }]`, `field` one of `summary`, `description`, `personality`, `backstory`, `appearance`, `scenario`, `mes_example`. Ids must be unique, and a field may have only one alternative per chat. Card export/import, duplication and character↔persona conversion keep the text but clear `chatIds`; whole-profile backups keep them. Author offline alternatives with `chatIds: []` and let the user tick chats in the app |
+| `cardFieldAlternatives` | optional | Per-chat replacements for one prose field: `[{ id, field, label?, value, chatIds[], imageAppearance?, imageAppearanceEnabled? }]`. `label` is an optional author-facing name, trimmed and cut to 60 characters (an over-long one is cut, not rejected). `imageAppearance` / `imageAppearanceEnabled` are that look's image tags and switch, read only on `field: "appearance"` alternatives. Chat Settings → **Card Field Alternatives** picks them per chat. `field` one of `summary`, `description`, `personality`, `backstory`, `appearance`, `scenario`, `mes_example`. Ids must be unique, and a field may have only one alternative per chat. Card export/import, duplication and character↔persona conversion keep the text but clear `chatIds`; whole-profile backups keep them. Author offline alternatives with `chatIds: []` and let the user tick chats in the app |
 | `rulesetSheets` | optional | Game Mode starting builds keyed by ruleset id. Size-bounded but not shape-checked; on import an unusable sheet is dropped with a warning rather than failing the card. Leave it out unless the user has a ruleset package installed and supplies a sheet |
 
 `convoBehavior` is `{ instruction, insertionStrategy }` where the strategy is one of `constant_before`, `constant_after`, `post_history_replace`, `post_history_before`, `post_history_after`, `macro`. Choosing `macro` means the text appears only where `{{convo_behavior}}` is placed.
@@ -35,7 +37,7 @@ Marinara's card is `chara_card_v2` with `spec_version: "2.0"`. The `data` object
 
 **Native export extras.** A `marinara_character` envelope's `data` may also carry `avatar` (data URL), `sprites[]`, `gallery[]`, and `metadata` (`createdAt`, `updatedAt`, `comment`). Omit them for a text-only card; embed actual image bytes when delivering a portable art package (see `portrait-workflow.md`). `avatar` here is a static profile picture. Animated 2D/3D avatar models and their settings are separate and never travel in card exports; see `avatars.md`.
 
-**Sprites (2.5.2).** Sprites may sit in folders, which travel in native exports and backups. Sprite names may carry outfit and condition facets after the expression, mood first (`happy_pajamas`, `angry_formalwear_soaked_01`); a trailing number only marks another version. When no sprite matches every word, the Expression Engine drops the last word first, so `happy_pajamas_wounded` falls back to `happy_pajamas`, then any `happy` sprite. The character Sprites tab lost **Upload Folder** (use **Upload images** and multi-select); the persona editor keeps it. A character with only sprites no longer shows as an avatar in chats until **Show this avatar in chats** is on (see `avatars.md`).
+**Sprites (2.5.2).** Sprites may sit in folders, which travel in native exports and backups. Sprite names may carry outfit and condition facets after the expression, mood first (`happy_pajamas`, `angry_formalwear_soaked_01`); a trailing number only marks another version. When no sprite matches every word, the Expression Engine drops the last word first, so `happy_pajamas_wounded` falls back to `happy_pajamas`, then any `happy` sprite. Since 2.5.3 sprites live under **Images → Sprites** (the **Images** tab replaces the Sprites and Gallery tabs); file naming is unchanged. The character sprites view lost **Upload Folder** (use **Upload images** and multi-select); the persona editor keeps it. A character with only sprites no longer shows as an avatar in chats until **Show this avatar in chats** is on (see `avatars.md`).
 
 **Compatible exports fold in Marinara fields.** Compatible JSON and PNG exports append non-empty `backstory` and `appearance` to `description` and remove them from `extensions`, so other V2 readers keep that text. Native export keeps the fields separate. Compatible JSON omits interactive `extensions.onboarding` and sprites. Compatible PNG retains onboarding and embeds sprites in `data.extensions.marinara.sprites`; both compatible formats omit the gallery and clear character-sheet selection/reference use. Baked gallery greeting images revert to their original web links in compatible exports. When converting a card that came out of Marinara as Compatible JSON, expect that text inside `description`.
 
@@ -62,11 +64,13 @@ Native and Compatible PNG card exports retain onboarding; Compatible JSON omits 
 
 The player-side card. Only `name` is required; everything else is optional.
 
-**Text fields:** `comment`, `creator`, `personaVersion`, `versioningEnabled`, `creatorNotes`, `phoneticName`, `summary` (library blurb only), `mes_example` (**Example Dialogue**, reaches the prompt), `description`, `personality`, `scenario`, `backstory`, `appearance`, `imageAppearanceEnabled` / `imageAppearance` (image-prompt override, as on cards), `convoDisplayName`, `aboutMe`, nullable `convoBehavior` (`instruction` plus the same insertion strategies as cards), `tags[]`, `savedStatusOptions[]`.
+**Text fields:** `comment`, `creator`, `personaVersion`, `versioningEnabled`, `creatorNotes`, `phoneticName`, `summary` (library blurb only), `mes_example` (**Example Dialogue**, reaches the prompt), `description`, `personality`, `scenario`, `backstory`, `appearance`, `imageAppearanceEnabled` / `imageAppearance` (image-prompt override, as on cards), `publicFace` (as on cards; `{{personaPublicFace}}`), `nameAliases[]` (**Other names**), `convoDisplayName`, `aboutMe`, nullable `convoBehavior` (`instruction` plus the same insertion strategies as cards), `tags[]`, `savedStatusOptions[]`.
+
+Native persona import copies `publicFace` and `nameAliases` (`marinara.importer.ts:716,736`). Storage format 11 (2.5.3) stores personas as character cards on disk only; the persona API and the `marinara_persona` export stay flat.
 
 Personas also accept `cardFieldAlternatives` (same shape and rules as on cards) and can have a TTS voice. **Import character as persona** copies the phonetic name, image appearance override, Conversation profile and ruleset sheets.
 
-`{{persona}}` expands to description, personality, backstory, appearance, and scenario joined by newlines; each also has its own macro.
+`{{persona}}` expands to description, personality, backstory, appearance, and scenario joined by newlines (Public Face is excluded; use `{{personaPublicFace}}`); each also has its own macro.
 
 **Presentation:** `nameColor`, `dialogueColor`, `boxColor` accept a solid color or exactly one local CSS gradient — `url()`, `image()`, `expression()`, backslashes, semicolons and braces are rejected. `avatarCrop`, `trackerCardColors` (mode `default`/`chat`/`custom`, plus stat icons, opacities, portrait framing).
 
@@ -95,10 +99,10 @@ The schema will accept anything; these are the choices that make a card work.
 
 ## Pinned implementation sources
 
-- [Character schema](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/character.schema.ts)
-- [Persona schema](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/persona.schema.ts)
-- [Character/persona export builders and PNG route](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/characters.routes.ts)
-- [Native card/persona restoration](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/import/marinara.importer.ts)
+- [Character schema](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/shared/src/schemas/character.schema.ts)
+- [Persona schema](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/shared/src/schemas/persona.schema.ts)
+- [Character/persona export builders and PNG route](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/server/src/routes/characters.routes.ts)
+- [Native card/persona restoration](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/server/src/services/import/marinara.importer.ts)
 - [Onboarding relevance, defaults, normalization and persistence helpers](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/utils/onboarding.ts)
 - [Chat-variable name/value limits](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/utils/chat-variables.ts)
 - [Interactive onboarding guide](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/docs/characters/interactive-onboarding.md)

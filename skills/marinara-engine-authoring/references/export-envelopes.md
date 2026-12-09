@@ -1,6 +1,6 @@
 # Export envelopes and import paths
 
-Checked against Engine **v2.5.2**, commit `fc0333c3fe978cda5e0b919bd6faec985901704e`, 2026-11-06; [checked release notes](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.2). The envelope union in `export.ts` is unchanged from 2.5.1; 2.5.2 changes payloads only (see [2.5.2 payload changes](#payload-changes-in-252)).
+Checked against Engine **v2.5.3**, commit `6e367fca698cc50a97bc42305a46d42a70f66228`, 2026-11-29; checked release notes: [v2.5.3](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.3), [v2.5.2](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.2). The envelope union in `export.ts` is unchanged from 2.5.1; 2.5.2 and 2.5.3 change payloads only (see [2.5.2 payload changes](#payload-changes-in-252) and [2.5.3 payload changes](#payload-changes-in-253)).
 
 The standard `marinara_*` entity exports use this wrapper, defined in `packages/shared/src/types/export.ts`. Other packages, themes, extensions, custom tools/functions, regex scripts and avatar models use different contracts below:
 
@@ -87,6 +87,19 @@ Do not call native export universally lossless:
 - Full backups and profile exports include the new `connection_accounts` table (restore relinks rows to accounts) and `avatar-models/` with the new `mmd/` and `glb-fbx/` folders. Connection exports never carry keys; Connections → **Import a backup** restores connections without keys.
 - ZIP imports read Japanese file names.
 
+## Payload changes in 2.5.3
+
+No envelope types were added or removed. Payload changes:
+
+- Personas carry `publicFace` and `nameAliases`; characters carry `extensions.publicFace`. Persona exports stay flat under storage format 11.
+- Card field alternatives may carry `label` and, on appearance alternatives, `imageAppearance` / `imageAppearanceEnabled`.
+- Lorebook entries carry `decisionPictures` / `decisionMediaWithin`. Books have `imagePath` / `imageCrop`, but native export does not embed the picture and import does not restore it.
+- Regex scripts carry `trimScope`; regex folder membership travels only in **Export Profile**.
+- Presets may carry `gameStorySettings` and `memory_recall` markers.
+- Chat settings profiles may carry `settings.presetVariables` and no longer carry Author's Notes.
+- Tool exports omit `webhookUrl`; re-enter it after import.
+- **Export/Import Profile** no longer carry install-local settings (push notifications, Professor Mari permission mode/runtime, **Allow custom Agent imports**, **Allow third-party extension imports**, speech server addresses and keys), and personas are exported in the flat shape, so profile exports made on 2.5.3 still import on older versions. Import Profile writes a full safety copy to `backups/` before replacing anything and offers **Undo Last Import**; the new **Keep my current versions, only add what's missing** switch replaces nothing and saves no copy.
+
 ## Other route boundaries
 
 - **Chats** also import as SillyTavern JSONL files through `/api/import/st-chat`; `/st-chat-into-group` creates a branch inheriting the target chat's roster/settings. Whole-folder import and profile backup are additional paths. Do not invent a `marinara_chat` envelope.
@@ -95,10 +108,10 @@ Do not call native export universally lossless:
 
 ## Pinned implementation sources
 
-- [Entity envelope union](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/types/export.ts)
-- [Native importer and restoration](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/import/marinara.importer.ts)
+- [Entity envelope union](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/shared/src/types/export.ts)
+- [Native importer and restoration](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/server/src/services/import/marinara.importer.ts)
 - [JSON/native ZIP/JSONL/foreign card routes](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/import.routes.ts)
-- [Native/compatible character and persona exports](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/characters.routes.ts)
-- [Profile/backup assets, redaction and quarantine](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/backup.routes.ts)
+- [Native/compatible character and persona exports](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/server/src/routes/characters.routes.ts)
+- [Profile/backup assets, redaction and quarantine](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/server/src/routes/backup.routes.ts)
 - [Extension package transfer](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/client/src/lib/personal-extension-transfer.ts)
 - [Theme transfer UI](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/client/src/components/panels/SettingsPanel.tsx)

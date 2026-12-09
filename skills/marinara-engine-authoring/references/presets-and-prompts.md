@@ -4,7 +4,7 @@ Contents: [Export/import](#export-shape-verified-against-a-real-export) · [Pres
 
 Schema: `packages/shared/src/schemas/prompt.schema.ts`. Docs: `docs/prompts/presets.md`, `preset-variables.md`, `generation-parameters.md`. Export type: `marinara_preset`.
 
-Verified against Engine **v2.5.2**, commit `fc0333c3fe978cda5e0b919bd6faec985901704e`: [schema](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/prompt.schema.ts), [native import](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/import/marinara.importer.ts), [export route](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/prompts.routes.ts), [assembly](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/prompt/assembler.ts). Source code wins over older docs and legacy export columns.
+Verified against Engine **v2.5.3**, commit `6e367fca698cc50a97bc42305a46d42a70f66228`: [schema](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/shared/src/schemas/prompt.schema.ts), [native import](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/server/src/services/import/marinara.importer.ts), [export route](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/prompts.routes.ts), [assembly](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/prompt/assembler.ts). Source code wins over older docs and legacy export columns.
 
 A preset is a container (`createPromptPresetSchema`) plus sections, groups, and choice blocks that reference it by `presetId`.
 
@@ -46,6 +46,7 @@ IDs in the file are the source install's. Import remaps them: groups first, then
 | `parameters` | generation parameters, below |
 | `wrapFormat` | `"xml"` — `xml` \| `markdown` \| `none` |
 | `scopedRegexMode` | `"disabled"` — `disabled` \| `exclusive` \| `chat`; preset scoped-regex default, see `extensions-and-scripts.md` |
+| `gameStorySettings` | `null` — `{ storyStyle, violence \| null, contentBoundaries } \| null`; story style, violence and content boundaries the preset carries into Game Mode (2.5.3) |
 | `isDefault` | `false` |
 | `author` | `""` |
 
@@ -84,9 +85,9 @@ Image/video **Prompt Overrides** are a separate feature using `${name}` variable
 
 A marker section is a slot the Engine fills. `isMarker: true` plus a `markerConfig.type`:
 
-`character`, `lorebook`, `persona`, `chat_history`, `chat_summary`, `current_scene_summary`, `recalled_scenes`, `recalled_messages`, `id_macro_cards`, `world_info_before`, `world_info_after`, `dialogue_examples`, `agent_data`.
+`character`, `lorebook`, `persona`, `chat_history`, `chat_summary`, `current_scene_summary`, `recalled_scenes`, `recalled_messages`, `memory_recall`, `id_macro_cards`, `world_info_before`, `world_info_after`, `dialogue_examples`, `agent_data`.
 
-The three memory markers serve Advanced Memory Recall: `current_scene_summary` places the temporary summary of the earlier part of an ongoing scene; `recalled_scenes` places all recalled scene summaries, each followed by its message excerpt, and without an enabled marker that block appears before chat history; `recalled_messages` is a legacy placement that an enabled `recalled_scenes` marker overrides. Use `recalled_scenes` in new presets.
+The three memory markers serve Advanced Memory Recall: `current_scene_summary` places the temporary summary of the earlier part of an ongoing scene; `recalled_scenes` places all recalled scene summaries, each followed by its message excerpt, and without an enabled marker that block appears before chat history; `recalled_messages` is a legacy placement that an enabled `recalled_scenes` marker overrides. Use `recalled_scenes` in new presets. `memory_recall` (2.5.3, **Memory Recall** in the UI) places recalled memories; without it they stay right before chat history. For prompt caching, recalled memories change almost every message, so in front of chat history they keep the whole history out of the cache: drag the marker below **Chat History** or give it a depth inside the history when caching matters more than closeness (Engine `docs/prompts/presets.md` "Order sections for prompt caching").
 
 Options: `characterFields[]` limits which card fields the `character` marker emits; `lorebookFormat` is `full` | `worldbook_only` | `character_only`; `chatHistoryOptions` takes `maxMessages` and `includeSystemMessages`; `agentType` names the agent for an `agent_data` marker.
 
@@ -121,7 +122,7 @@ Option values are ordinary prompt text, so they can hold `{{#if decision:"…"}}
 
 ## SillyTavern preset import
 
-The [ST preset importer](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/import/st-prompt.importer.ts) intentionally ignores generation parameters too. It prefers `prompt_order` for `character_id: 100001`, falling back to the first order. Description/personality/scenario markers consolidate into one `character` marker, and Before/After world info into one `lorebook` marker; duplicate consolidated types are dropped. Recognized post-history/jailbreak entries placed after history become ungrouped user-role depth-0 sections. Unknown markers become ordinary content sections. It can infer groups from wrapper patterns and variable groups from `setvar` assignments, but this is a conversion, not a lossless native preset contract; inspect order, markers, roles and variable choices after import.
+The [ST preset importer](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/server/src/services/import/st-prompt.importer.ts) keeps temperature, Top P, Top K, Min P, frequency/presence penalties, reasoning effort, assistant prefill and squash system messages since 2.5.3; Top A and repetition penalty have no field and are reported as left out. (Native preset import still drops `parameters`.) It prefers `prompt_order` for `character_id: 100001`, falling back to the first order. Description/personality/scenario markers consolidate into one `character` marker. Before/After world info import as separate `world_info_before` / `world_info_after` markers when both are on, otherwise as one `lorebook` marker; duplicate consolidated types are dropped. Recognized post-history/jailbreak entries placed after history become ungrouped user-role depth-0 sections. Unknown markers become ordinary content sections. It can infer groups from wrapper patterns and variable groups from `setvar` assignments, but this is a conversion, not a lossless native preset contract; inspect order, markers, roles and variable choices after import.
 
 ## Generation parameters
 
@@ -145,10 +146,10 @@ stopSequences: []            strictRoleFormatting (true)  singleUserMessage (fal
 
 **Assistant Prefill placement (2.5.2).** The prefill now always ends the request, after depth-0 prompts, post-history instructions, the generation guide, mention/regeneration instructions, notes and whispers. Prompts that relied on depth-0 text landing after the prefill behave differently. Models that refuse a request ending on an AI turn get the prefill at the start of the last AI reply in the history instead.
 
-`enabledParameters` is the on/off layer: a parameter with a value but no enable flag may not be sent. Providers reject unsupported parameters, so `reasoningEffort` and `verbosity` should be `null` unless the target model takes them.
+`enabledParameters` is the on/off layer: a parameter with a value but no enable flag may not be sent. Since 2.5.3 the Engine sends only the parameters each model accepts; a refused setting is retried without it, then hidden for that service and model for 30 days (GPT-5/Codex and Gemini 3/4, also via OpenRouter and NanoGPT, get no temperature, Top P or penalties). **Custom Parameters** are always sent as written. Min P has a built-in field; a custom `min_p` still works. Still leave `reasoningEffort` and `verbosity` `null` unless the target model takes them.
 
 `singleUserMessage` collapses the whole prompt into one user turn — necessary for some providers, destructive to role-sensitive prompting elsewhere.
 
 ## Chat settings profiles
 
-Separate and much smaller (`chat-preset.schema.ts`, exported as `marinara_chat_settings_profile`): `{ name, mode, settings: { connectionId?, promptPresetId?, personaId?, lorebookIds?, metadata? } }`, with `settings` strict. `personaId` is nullable and `lorebookIds` holds at most 200 ids. It stores which connection, preset, persona and lorebooks a chat mode uses, not prompt content.
+Separate and much smaller (`chat-preset.schema.ts`, exported as `marinara_chat_settings_profile`): `{ name, mode, settings: { connectionId?, promptPresetId?, personaId?, lorebookIds?, presetVariables?, metadata? } }`, with `settings` strict. `personaId` is nullable and `lorebookIds` holds at most 200 ids. `presetVariables` (2.5.3) is `{ presetId, choices }`; malformed choices are dropped rather than failing the profile. Since 2.5.3 profiles no longer carry or apply Author's Notes. It stores which connection, preset, persona and lorebooks a chat mode uses, not prompt content.

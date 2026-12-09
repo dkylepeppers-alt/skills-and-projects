@@ -1,9 +1,11 @@
 // Resolves the maps model's `@marinara-engine/shared` import to the real Engine
-// spatial contract. World Maps 1.8.0 still calls Zod 3 `.innerType()` while the
-// module loads. Engine v2.5.2 uses Zod 4, where that method is absent. The shim
-// is added only when missing and returns the same Engine schema cloned without
-// its refinement checks, which is what Zod 3 returned. Parsing the original
-// Engine schema is unchanged. Set MARINARA_ENGINE_ROOT before importing this file.
+// spatial contract. World Maps 1.8.0 calls Zod 3 `.innerType()` while the
+// module loads. The Engine uses Zod 4 (since v2.5.2), where that method is absent.
+// World Maps 1.8.1 reads `.shape ?? innerType().shape` and does not need this shim;
+// keeping it is harmless and covers 1.8.0. The shim is added only when missing and
+// returns the same Engine schema cloned without its refinement checks, which is
+// what Zod 3 returned. Parsing the original Engine schema is unchanged. Set
+// MARINARA_ENGINE_ROOT before importing this file.
 // Node 24 strips these TypeScript sources. No replacement schema is fabricated.
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";

@@ -4,7 +4,7 @@ Contents: [Identity](#identity) · [Conversation](#conversation-mode) · [Runtim
 
 Docs: `docs/prompts/macros.md`, `docs/prompts/conditional-prompts.md`, `docs/prompts/preset-variables.md`.
 
-Verified against Engine **v2.5.2**, commit `fc0333c3fe978cda5e0b919bd6faec985901704e`: [macro implementation](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/utils/macro-engine.ts), [prompt assembler](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/prompt/assembler.ts), [conditional guide](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/docs/prompts/conditional-prompts.md). Source code wins when documentation differs.
+Verified against Engine **v2.5.3**, commit `6e367fca698cc50a97bc42305a46d42a70f66228`: [macro implementation](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/packages/shared/src/utils/macro-engine.ts), [prompt assembler](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/prompt/assembler.ts), [conditional guide](https://github.com/Pasta-Devs/Marinara-Engine/blob/6e367fca698cc50a97bc42305a46d42a70f66228/docs/prompts/conditional-prompts.md). Source code wins when documentation differs.
 
 A macro is `{{tag}}` text replaced when the prompt is built. There is no switch — any field that supports macros always resolves them. Built-in names are case-insensitive. Macros work in character cards, personas, lorebook entries, prompt sections, and chat messages.
 
@@ -17,13 +17,15 @@ A macro is `{{tag}}` text replaced when the prompt is built. There is no switch 
 | `{{userNamePhonetic}}` / `{{charNamePhonetic}}` | phonetic name, falling back to the plain name |
 | `{{characters}}` | every character in the chat, comma-joined, **including inactive (turned-off) characters** since 2.5.2; names only, it adds no cards to the prompt. For the active cast use `{{char}}` with `{{group}}` |
 | `{{group}}` | the other active characters in a group, excluding the responder |
-| `{{persona}}` | persona description + personality + backstory + appearance + scenario |
+| `{{persona}}` | persona description + personality + backstory + appearance + scenario (Public Face is excluded) |
+| `{{publicFace}}`, `{{personaPublicFace}}` | the responding character's / the persona's **Public Face** (2.5.3); the only way that field reaches the prompt from a card |
 | `{{personaDescription}}`, `{{personaPersonality}}`, `{{personaBackstory}}`, `{{personaAppearance}}`, `{{personaScenario}}` | individual persona fields |
 | `{{description}}`, `{{personality}}`, `{{backstory}}`, `{{appearance}}`, `{{scenario}}`, `{{example}}`, `{{charSysInfo}}`, `{{charPostHistory}}` | the responding character's fields |
-| `{{<21-char-card-ID>}}` | another character's name; in Roleplay chats with a prompt preset it also pulls that card's description, personality, appearance, backstory, scenario, and examples into context. Elsewhere it is only the name |
-| `{{persona-<21-char-card-ID>}}` | the same for another persona |
+| `{{<21-char-card-ID>}}` | another character's name; in Roleplay chats with a prompt preset it also pulls that card's description, personality, backstory, appearance, scenario and example dialogue, plus its attached lorebooks, into context. Since 2.5.3 it no longer adds System Prompt, Post-History, Depth Prompt, About Me, Convo Behavior, Creator, Version, Tags, RPG attributes or tracker defaults. Elsewhere it is only the name |
+| `{{<ID>.name}}`, `{{<ID>.<field>}}`, `{{<ID>.all}}` | 2.5.3 selectors (case-insensitive): `.name` is the name only; `.description`, `.personality`, `.backstory`, `.appearance`, `.scenario`, `.publicFace`, `.example` / `.example_dialogue` insert that one field (macros resolved as that card) without adding the card; `.all` adds the full card including System Prompt and the other fields above. An unknown word stays as typed |
+| `{{persona-<21-char-card-ID>}}` | the same for another persona; a bare one adds the same fields minus Example Dialogue, and `.all` also adds Example Dialogue, Creator, Version and About Me |
 
-ID macros need a real card ID copied from the app, so they cannot be pre-filled in authored content. Since 2.5.2 an ID macro written only in a card's creator notes no longer pulls that card into the prompt, and pulled-in cards never contribute their creator notes. The referenced card's greetings are excluded; its lorebooks keep their normal activation rules. A card already in the chat just becomes its name and is not added twice.
+ID macros need a real card ID copied from the app, so they cannot be pre-filled in authored content. Since 2.5.2 an ID macro written only in a card's creator notes no longer pulls that card into the prompt, and pulled-in cards never contribute their creator notes. The referenced card's greetings are excluded; its lorebooks keep their normal activation rules. A card already in the chat just becomes its name and is not added twice. One prompt adds at most eight referenced cards; further IDs still become names. In an Individual group, a referenced card goes only to the turns that read the reference.
 
 ## Conversation mode
 
@@ -37,7 +39,7 @@ Placing `{{char_about}}` / `{{persona_about}}` yourself in a one-character conve
 
 `{{reasoning}}` reports the effective level sent to the model: `low`, `medium`, `high`, `xhigh`, `max`, or `off`. `{{#if reasoning}}` is false for `off`. An existing preset or chat variable with that exact spelling retains ownership of the name, unlike most built-ins; Maximum reports the highest level the selected model supports.
 
-`{{agent::TYPE}}` inserts a saved agent output and is resolved last, so agent text cannot inject further macros. The Preset Editor's Agent Sections group writes the correct tag for you.
+`{{agent::TYPE}}` inserts a saved agent output and is resolved last, so agent text cannot inject further macros. In an agent's **Prompt Template** (2.5.3) it also inserts the saved state of an active tracker: `world-state`, `character-tracker`, `persona-stats`, `quest`, `custom-tracker`, `inventory-tracker` or `beholder`. The Preset Editor's Agent Sections group writes the correct tag for you.
 
 ## Outlets and lorebook size
 
@@ -113,6 +115,8 @@ Open with one or two sentences describing the new location.
 Modifiers go after the statement, in any order: `sticky:N` (keep a yes for the next N turns), `cooldown:N` (then read as no for N turns), `until:"…"` / `while:"…"` (keep a yes until a second statement is true, or while it stays true; `decision:` only), `every:N` (ask on first reach, then every N turns; false between checks), `priority:high|low` (default medium).
 
 With sticky, `until` defaults to `:and` (end at whichever ends first), while `while` defaults to `:or` (whichever ends last). Append `:and` / `:or` explicitly to change this; `:restrict` / `:extend` are aliases. Once latched on, the second statement is asked instead of the first. **An unanswered until/while check preserves the existing hold**, rather than ending it. For `decision_choice`, sticky holds the chosen option; cooldown makes all comparisons false. Regenerating/swiping the same latest message does not advance timers. Repeated statements use the longest sticky/cooldown and highest priority supplied.
+
+Media modifiers (2.5.3): `pictures:N` sends the chat's newest N pictures (N ≤ 3), `clips:1` the newest clip, and `media_within:N` asks only when one of the newest N messages has a picture (or clip); otherwise it reads as no. They apply only on a built-in decision model that reads pictures (Liquid d1, Valen, Winnow); text-only or hosted Decision connections never get media (Engine `docs/prompts/conditional-prompts.md` "Pictures and clips").
 
 **No answer means no.** Without a Decision model, or when it fails, every decision condition is false. Use decisions to add or trim guidance, never to carry content the story needs or to gate consent and safety text. Give each block a sensible `{{else}}` or nothing. State observable facts about "the latest message" and name who — not questions, instructions, or mood words. Put frequently changing decision blocks late in the prompt to keep provider prompt caching.
 

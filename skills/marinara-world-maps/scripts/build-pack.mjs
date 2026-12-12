@@ -48,6 +48,7 @@ function preflight(value) {
   return JSON.parse(r.stdout);
 }
 function main() {
+  const decisionEntries = [];
   const o = { lorebook: [] },
     argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i++) {
@@ -346,6 +347,8 @@ function main() {
         entries: chosen.map((entry) => {
           const key = `entry-${++ordinal}`;
           keyById.set(entry.id, key);
+          if (entry.decisionMode === "require" || entry.decisionMode === "trigger")
+            decisionEntries.push(entry.id);
           const data = { name: entry.name, ...pick(entry, ENTRY_KEYS) };
           return {
             key,
@@ -373,6 +376,10 @@ function main() {
     console.log(
       `Wrote ${o.out}: ${definition.locations.length} locations, ${artwork.length} images. Structural preflight passed; not runtime-imported.`,
     );
+    if (decisionEntries.length)
+      console.log(
+        `[nonportable_decision] World Maps omits decision rules. Restore them after import for entry IDs ${JSON.stringify(decisionEntries)}.`,
+      );
     for (const w of check.warnings) console.log(`[${w.code}] ${w.message}`);
   }
 }

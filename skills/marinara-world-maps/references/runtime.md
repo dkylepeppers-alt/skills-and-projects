@@ -162,7 +162,7 @@ constants, recursion, vector retrieval and ordinary scope rules.
 
 Forced location entries bypass keyword matching and normal ownership scope, but still
 face eligibility/exclusion checks, active-entry safeguards, per-chat overrides,
-activation gates and budgets. At the pinned Engine revision, a 2,048 estimated-token
+activation gates and budgets. By default, a 2,048 estimated-token
 preselection budget applies to the location-forced candidates. Survivors merge with
 ordinary activations and face per-book/global budgets and entry limits. Inspect
 diagnostics instead of claiming that attaching a large entry guarantees injection.
@@ -179,7 +179,7 @@ Backgrounds are UI assets. Current-location references can guide image generatio
 the saved map, toggle, owner pipeline, real Gallery record, file and backend capacity
 all permit it. A successful reference lookup is not proof the provider honored it.
 Trace caller budgets; do not publish a permanent provider-limit table from old docs.
-On Engine v2.5.2, Roleplay agent context also gives image agents the current place's
+On Engine v2.5.3, Roleplay agent context also gives image agents the current place's
 breadcrumb path and public description. That block is not the reference image, and it
 does not include `modelMemory`.
 

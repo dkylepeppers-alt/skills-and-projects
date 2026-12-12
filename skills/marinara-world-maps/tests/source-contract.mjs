@@ -179,9 +179,12 @@ for (const n of [500, 501, 5000, 5001]) {
     parentId: null,
   }));
   compare(d, "count " + n);
+  assert.equal(profiles.spatialMapDefinitionSchema.safeParse(d).success, n <= 5000, "World Maps count " + n);
 }
 assert.equal(spatial.SPATIAL_CONTEXT_LIMITS.maxLocations, 5000);
 assert.equal(profiles.SPATIAL_MAP_LOCATION_LIMIT, 5000);
+assert.equal(profiles.spatialMapDefinitionSchema.safeParse({ ...minimal(), unexpected: true }).success, false);
+assert.equal(profiles.spatialMapDefinitionSchema.safeParse({ ...minimal(), startingLocationId: "missing" }).success, false);
 assert.equal(profiles.spatialLinkPresentationKey("salt-house", "quay"), "quay|salt-house");
 for (const filename of ["definition.minimal.json", "world-map.export.json"]) {
   const e = JSON.parse(
@@ -286,6 +289,10 @@ const fp = {
   excludeFromVectorization: true,
   keys: ["salt"],
 };
+assert.deepEqual(lore.portableEntryData({
+  ...fp, decisionMode: "require", decisionStatement: "Is it raining?",
+  decisionPictures: 1, decisionMediaWithin: 2,
+}), fp);
 assert.equal(fingerprint(fp), lore.portableEntryFingerprint(fp));
 const d = schema.parse(minimal());
 d.enabled = true;

@@ -120,7 +120,7 @@ Marinara documentation just because it exists.
 - Emit literal emoji or compact symbols for `icon`, not Lucide names. Do not
   rewrite every symbol without reviewing existing choices.
 - Do not describe the first 50 known names as a storage cap, a proximity-selected
-  index or the server's complete set of recognizable locations. The pinned release
+  index or the server's complete set of recognizable locations. The pinned Engine
   stores 5,000 locations; 500 is the cap World Maps retired in 1.5.0.
 - Do not equate graph hops with user turns. Ordinary movement is one hop, explicit
   routed travel and an assistant `spatial_move` follow the shortest available route,

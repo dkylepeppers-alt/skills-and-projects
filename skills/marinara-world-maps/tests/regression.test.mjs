@@ -243,6 +243,29 @@ test("builder retains native settings and uses collision-free entry keys", () =>
   );
   assert.equal(validate(got).status, 0);
 });
+test("portable export warns only for selected active decision rules", () => {
+  const dir = fixture(), source = book();
+  Object.assign(source.data.entries[0], {
+    decisionMode: "require", decisionStatement: "Is it raining?",
+    decisionPictures: 1, decisionMediaWithin: 2,
+  });
+  source.data.entries[1].decisionMode = "trigger";
+  source.data.lorebook.imageCrop = { x: 0, y: 0 };
+  const out = join(dir, "out.json");
+  const r = run("build-pack.mjs", [
+    "--definition", write(dir, "map.json", envelope()),
+    "--lorebook", write(dir, "book.json", source),
+    "--links", write(dir, "links.json", { root: ["A"] }),
+    "--out", out,
+  ]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /nonportable_decision.*\["entry a"\]/);
+  const exported = JSON.parse(readFileSync(out)).portableLore.books[0];
+  assert.equal("imageCrop" in exported.settings, false);
+  assert.deepEqual(exported.entries[0].data, {
+    name: "A", content: "A fact.", excludeFromVectorization: true,
+  });
+});
 test("builder rejects ambiguous entry names and malformed links", () => {
   for (const links of [{ root: "A" }, { root: ["A"] }]) {
     const dir = fixture(),

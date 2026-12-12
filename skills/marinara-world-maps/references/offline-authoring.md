@@ -115,6 +115,14 @@ budget/entry/recursion controls, outlet/depth/role, filters, timing, relationshi
 dynamic-state, activation and schedule settings where allowed. Do not import SillyTavern
 constraints into Marinara's native schema just because the concepts look familiar.
 
+World Maps 1.8.1 omits Engine 2.5.3 book `imageCrop` and entry `decisionMode`,
+`decisionStatement`, `decisionPictures` and `decisionMediaWithin`. Even complete
+lorebooks use these same export lists. Keep the original lorebook. Review
+`nonportable_decision` warnings and restore decision rules on the destination
+before play. A new entry defaults to decision mode `off`. Set the book's
+`excludeFromVectorization` explicitly when it must survive a change of host
+defaults.
+
 Fingerprints use the source's key-sorted portable data and entry-v1 double hash.
 Compute honestly; do not sabotage matching to force duplication. Relationships can
 reference entries not selected for a linked-only bundle. Audit those dependencies;

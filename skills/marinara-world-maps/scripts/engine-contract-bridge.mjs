@@ -1,10 +1,5 @@
-// Resolves the maps model's `@marinara-engine/shared` import to the real Engine
-// spatial contract. World Maps 1.8.0 still calls Zod 3 `.innerType()` while the
-// module loads. Engine v2.5.2 uses Zod 4, where that method is absent. The shim
-// is added only when missing and returns the same Engine schema cloned without
-// its refinement checks, which is what Zod 3 returned. Parsing the original
-// Engine schema is unchanged. Set MARINARA_ENGINE_ROOT before importing this file.
-// Node 24 strips these TypeScript sources. No replacement schema is fabricated.
+// World Maps 1.8.1 handles both Zod shapes. Pass the original Engine schema
+// through so a package incompatibility fails the source check.
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -16,18 +11,7 @@ if (!engineRoot) throw new Error("Set MARINARA_ENGINE_ROOT to the Engine checkou
 // test compares against.
 const shared = await loadSourceContracts(engineRoot);
 
-const definitionSchema = shared.spatialContextDefinitionSchema;
-if (definitionSchema && typeof definitionSchema.innerType !== "function" && definitionSchema._zod?.def) {
-  Object.defineProperty(definitionSchema, "innerType", {
-    configurable: true,
-    enumerable: false,
-    value() {
-      return definitionSchema.clone({ ...definitionSchema._zod.def, checks: [] });
-    },
-  });
-}
-
-export const spatialContextDefinitionSchema = definitionSchema;
+export const spatialContextDefinitionSchema = shared.spatialContextDefinitionSchema;
 export const spatialLocationSchema = shared.spatialLocationSchema;
 export const updateSpatialContextRequestSchema = shared.updateSpatialContextRequestSchema;
 export const validateSpatialContextDefinition = shared.validateSpatialContextDefinition;

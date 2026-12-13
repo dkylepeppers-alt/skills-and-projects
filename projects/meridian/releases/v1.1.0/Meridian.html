@@ -1,0 +1,984 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Meridian Campaign Room</title></head><body style="margin:0;background:#10212b"><script>(()=>{
+'use strict';
+// Persistent command structure and service records shared by both clients.
+const Service=(()=>{
+ const levels={Tactical:['Company','Battalion'],Operational:['Brigade','Corps'],Strategic:['Army','Theater']};
+ const title=(s,id)=>levels[s.cfg.scope][0]+' '+id;
+ const rank=u=>u.xp>=12?'Veteran':u.xp>=4?'Seasoned':'Green';
+ const tier=u=>u.xp>=12?2:u.xp>=4?1:0;
+ const ready=u=>u.readiness<30?'Exhausted':u.readiness<60?'Tired':'Ready';
+ function initialize(s){
+  s.serviceVersion=1;
+  s.retired=[];
+  s.commands=s.f.map(f=>[1,2,3].map(n=>levels[s.cfg.scope][1]+' '+n))
+ }
+ function create(s,u,legacy=false){
+  const count=s.units.filter(v=>v.f===u.f&&v.id<u.id).length;
+  Object.assign(u,{name:title(s,u.id),command:Math.floor(count/3)%3,xp:0,readiness:100,
+   raised:legacy?null:s.turn,served:0,contests:0,hexesMoved:0})
+ }
+ function verify(s){
+  const valid=t=>typeof t==='string'&&t.trim().length>0&&t.length<=40;
+  const positive=n=>Number.isSafeInteger(n)&&n>=0;
+  if(s.serviceVersion===undefined){
+   if(s.commands||s.retired||s.units.some(u=>u.readiness!==undefined))throw Error('Incomplete service data.');
+   initialize(s);for(const u of s.units)create(s,u,true)
+  }
+  if(s.serviceVersion!==1||!Array.isArray(s.commands)||s.commands.length!==s.f.length||
+   !s.commands.every(g=>Array.isArray(g)&&g.length===3&&g.every(valid)&&new Set(g.map(a=>a.toLowerCase())).size===3)||
+   !Array.isArray(s.retired))throw Error('Invalid command roster.');
+  const ids=new Set();
+  for(const u of [...s.units,...s.retired]){
+   if(!positive(u.id)||!u.id||u.id>s.serial||ids.has(u.id)||!positive(u.f)||!s.f[u.f]||
+    !positive(u.command)||u.command>2||!valid(u.name)||![u.readiness,u.served,u.contests,u.hexesMoved,u.xp].every(positive)||
+    u.readiness>100||u.xp>20||u.contests>u.served||!(u.raised===null||positive(u.raised)&&u.raised>=1&&u.raised<=s.turn))
+    throw Error('Invalid service record.');
+   ids.add(u.id)
+  }
+  if(!s.retired.every(u=>positive(u.lost)&&u.lost<s.turn&&valid(u.commandName)))throw Error('Invalid archive.')
+ }
+ function edit(s,id,name,group){
+  const u=s.units.find(v=>v.id===id&&v.f===s.cfg.player);
+  name=name.trim();
+  if(s.done||!u||!name||name.length>40||![0,1,2].includes(group))throw Error('Choose an active formation, name and command.');
+  u.name=name;u.command=group
+ }
+ function rename(s,n,name){
+  const g=s.commands[s.cfg.player];name=name.trim();
+  if(s.done||![0,1,2].includes(n)||!name||name.length>40||g.some((t,i)=>i!==n&&t.toLowerCase()===name.toLowerCase()))throw Error('Choose a distinct command name.');
+  g[n]=name
+ }
+ function order(s,n,type){
+  const group=s.units.filter(u=>u.f===s.cfg.player&&u.command===n);
+  if(s.done||!group.length||!['guard','recover','clear'].includes(type))throw Error('Invalid command order.');
+  for(const u of group){
+   if(type==='clear')delete s.orders[u.id];else s.orders[u.id]={type,to:u.at}
+  }
+ }
+ function finish(s,u,action,distance,contested){
+  u.served++;u.hexesMoved+=distance;
+  if(contested)u.contests++;
+  u.xp=Math.min(20,u.xp+(contested?2:distance?1:0));
+  const delta=action==='recover'?35:action==='guard'?10:distance?-12:0;
+  u.readiness=Math.max(0,Math.min(100,u.readiness+delta-(contested?18:0)-(u.stock?0:8)));
+  if(u.hp<=0)s.retired.push({...u,lost:s.turn,commandName:s.commands[u.f][u.command]})
+ }
+ return {initialize,create,verify,edit,rename,order,finish,rank,ready,tier}
+})();
+// Meridian. Pure simulation core. JSON state only, no host access.
+const M = (() => {
+'use strict';
+const colors=['#4bdbcf','#fc826c','#eac368','#ac99ff','#80cb74','#ef89bb','#71b5ff','#e4e3b4','#fcac58','#74e6ff','#d8a0fa','#cfb496'];
+const names=['Aster','Brass League','Nacre','Vesper','Linden','Coral Union','Sky Court','Hearth','Ochre','Glacier','Orchid','Stone'];
+const scales={
+ Tactical:{label:'companies',time:'30 min',size:15,steps:3,radius:3,range:5,teams:4,unit:'250 m',income:2},
+ Operational:{label:'brigades',time:'1 day',size:25,steps:4,radius:4,range:8,teams:5,unit:'10 km',income:3},
+ Strategic:{label:'armies',time:'1 week',size:39,steps:6,radius:6,range:12,teams:6,unit:'75 km',income:5}
+};
+const settings={
+ 'The Salt Charter':{land:'Coast',goal:'Points',rounds:18,scope:'Operational',story:'The coastal assembly has dissolved. Its charter passes to the faction with the most influence at the end of the season.'},
+ 'Orchard Line':{land:'Woodlands',goal:'Majority',rounds:14,scope:'Tactical',story:'The harvest councils are choosing a governor. Keep a majority of the marked districts for three successive turns.'},
+ 'The Long Frost':{land:'Highlands',goal:'Endurance',rounds:24,scope:'Strategic',story:'Winter isolates the uplands. Keep your home and a formation in play until the thaw. Several factions can survive.'},
+ 'Open table':{land:'Plains',goal:'Sandbox',rounds:30,scope:'Operational',story:'Draw a new theater and set your own terms. Play continues until you end the campaign.'}
+};
+const terrain=['plain','woods','ridge','town','water','marsh','road'];
+const cost=[1,2,3,1,Infinity,2,1],bonus=[0,1,2,1,0,0,0];
+const copy=x=>JSON.parse(JSON.stringify(x));
+function check(condition,msg){if(!condition)throw Error(msg)}
+function rng(s){
+ let v=2166136261;
+ for (let c of String(s))v=Math.imul(v^c.charCodeAt(0),16777619);
+ return ()=>{v=(Math.imul(v,1664525)+1013904223)>>>0;return v/4294967296};
+}
+const key=(x,y)=>x+','+y;
+const cache=new WeakMap();
+function index(b){
+ if(cache.has(b))return cache.get(b);
+ const map=new Map(b.xy.map(([x,y],i)=>[key(x,y),i]));
+ const around=b.xy.map(([x,y])=>{
+  const p=y&1;
+  return [[x-1,y],[x+1,y],[x+p-1,y-1],[x+p,y-1],[x+p-1,y+1],[x+p,y+1]].map(v=>map.get(key(...v))).filter(i=>i!=null)
+ });
+ const out={map,around};cache.set(b,out);return out;
+}
+function dist(b,a,c){
+ const [x,y]=b.xy[a],[u,v]=b.xy[c];
+ const dx=x-Math.floor(y/2)-u+Math.floor(v/2),dy=y-v;
+ return Math.max(Math.abs(dx),Math.abs(dy),Math.abs(dx+dy));
+}
+function gen(size,land,seed){
+ check(Number.isInteger(size)&&size>=9&&size<=200,'Board side must be 9–200.');
+ const rand=rng(seed+land),b={xy:[],t:[],names:{},notes:{},codes:[],source:land};
+ const phase=Array.from({length:6},()=>rand()*6.28);
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const h=Math.sin(x*.48+phase[0])+Math.cos(y*.57+phase[1])+Math.sin((x-y)*.31+phase[2])+rand()*.85;
+  let t=h>(land==='Highlands'?1.3:2.55)?2:h>(land==='Woodlands'?.04:1.15)?1:h< -1.26?5:0;
+  if(land==='Coast'&&x<size*(.11+.074*Math.sin(y*.45+phase[3])))t=4;
+  if(land==='Plains'&&rand()<.55)t=0;
+  if(t!==4&&(x===Math.floor(size*.51)||y===Math.floor(size*.52)))t=6;
+  b.xy.push([x,y]);b.t.push(t);b.codes.push((x+1)+'·'+(y+1))
+ }
+ return b;
+}
+function importBoard(o){
+ if(o.format==='meridian-board'){validateBoard(o.board);return copy(o.board)}
+ const rows=o.definition&&o.definition.locations;
+ check(Array.isArray(rows),'Expected a Meridian board or a numbered World Maps hex export.');
+ const b={xy:[],t:[],names:{},notes:{},codes:[],source:String(o.name||'Imported').slice(0,90)};
+ for(const l of rows){
+  let m=/^[qv](\d\d)(\d\d)$/i.exec(l.id);
+  if(!m||l.status==='archived')continue;
+  if(!b.unit)b.unit=/^q/i.test(l.id)?'¼ mi':'1 mi';let i=b.xy.length,n=String(l.name||'').split(' · ')[0],d=String(l.description||'');
+  let word=(d.match(/Terrain: ([^.,]+)/i)||d.match(/• ([^.]+)/)||[])[1]||n;
+  b.xy.push([+m[1],+m[2]]);b.codes.push(m[1]+m[2]);
+  b.t.push(/open water/i.test(word)?4:/pine woods|forest/i.test(word)?1:/bottomland|marsh/i.test(word)?5:/built-up/i.test(word)||l.kind==='settlement'||l.icon==='🏭'?3:/ridge/i.test(word)?2:/road corridor/i.test(d)?6:0);
+  if(!String(l.name).includes(' · ')&&n)b.names[i]=n.slice(0,120);
+  b.notes[i]=d.slice(0,1000)
+ }
+ validateBoard(b);return b;
+}
+function validateBoard(b){
+ check(b&&Array.isArray(b.xy)&&b.xy.length>=20&&b.xy.length<=40000,'Use 20–40,000 cells with unique coordinates. Only qCCRR and vCCRR World Maps grids are supported.');
+ check(Array.isArray(b.t)&&b.t.length===b.xy.length&&b.t.every(t=>Number.isInteger(t)&&t>=0&&t<7),'Invalid terrain.');
+ check(b.xy.every(a=>Array.isArray(a)&&a.length===2&&a.every(n=>Number.isInteger(n)&&Math.abs(n)<=10000))&&index(b).map.size===b.xy.length,'Bad or overlapping cells.');
+ check(Array.isArray(b.codes)&&b.codes.length===b.xy.length&&b.codes.every(v=>typeof v==='string')&&new Set(b.codes).size===b.xy.length,'Invalid cell IDs.');
+ for(const k of ['notes','names'])check(b[k]&&Object.keys(b[k]).every(i=>b.xy[i]&&typeof b[k][i]==='string'),'Invalid place data.');
+}
+function defaults(title='The Salt Charter'){
+ const a=settings[title];
+ return {...a,title,seed:'LANTERN',size:scales[a.scope].size,count:4,player:0,fog:true,events:true,teams:scales[a.scope].teams,
+ factions:names.map((name,i)=>({name,color:colors[i],style:['Balanced','Bold','Builder','Guardian'][i%4]})),
+ rel:names.map((_,i)=>names.map((_,j)=>i===j||i+j===2&&i*j===0?'ally':i+j===4?'neutral':'enemy'))}
+}
+function component(b){
+ const seen=new Set();let best=[];
+ for(let i=0;i<b.xy.length;i++){
+  if(seen.has(i)||b.t[i]===4)continue;
+  let q=[i];seen.add(i);
+  for(let a of q)for(let n of index(b).around[a])if(!seen.has(n)&&b.t[n]!==4){seen.add(n);q.push(n)}
+  if(q.length>best.length)best=q;
+ }
+ return best;
+}
+function start(cfg,b=gen(cfg.size,cfg.land,cfg.seed)){
+ validateBoard(b);
+ const {count,teams,player}=cfg;
+ check(scales[cfg.scope]&&Number.isInteger(count)&&count>=2&&count<=12&&Number.isInteger(teams)&&teams>0&&teams<=12&&player>=0&&player<count,'Invalid faction setup.');
+ let land=component(b),rand=rng(cfg.seed),chosen=[];
+ check(land.length>=count*4,'Not enough connected land. Use fewer factions or a larger board.');
+ function far(){
+  let max=-1,cell;
+  for(let a of land){
+   let d=chosen.reduce((v,p)=>Math.min(v,dist(b,a,p)),Infinity);
+   if(d&&d+rand()*.8>max){max=d+rand()*.8;cell=a}
+  }
+  chosen.push(cell);return cell
+ }
+ chosen.push(land[Math.floor(rand()*land.length)]);
+ while(chosen.length<count)far();
+ const mapCenter=b.xy.reduce((a,[x,y])=>[a[0]+x/b.xy.length,a[1]+y/b.xy.length],[0,0]);
+ const center=land.filter(i=>!chosen.includes(i)).sort((a,c)=>Math.hypot(b.xy[a][0]-mapCenter[0],b.xy[a][1]-mapCenter[1])-Math.hypot(b.xy[c][0]-mapCenter[0],b.xy[c][1]-mapCenter[1]))[0];
+ chosen.push(center);
+ while(chosen.length<count*2+1)far();
+ let s={cfg:copy(cfg),b:copy(b),turn:1,weather:'Clear',done:'',orders:{},log:[],units:[],sites:chosen,owner:b.xy.map(()=>-1),serial:0,memory:{},lore:[],journal:[],target:0};
+ s.f=cfg.factions.slice(0,count).map((f,id)=>({...f,id,home:chosen[id],score:0,funds:8,streak:0}));
+ Service.initialize(s);
+ chosen.forEach((a,i)=>{
+  if(!s.b.names[a])s.b.names[a]=(i<count?s.f[i].name+' seat':['Cinder','Pearl','Rowan','Amber','Slate','Delta','Oriel','Dusk','Mica','Iris','Larch','Vale','Bell'][i-count]+' Hall');
+ });
+ for(const f of s.f){
+  s.owner[f.home]=f.id;
+  const near=index(b).around[f.home].filter(i=>b.t[i]!==4&&!chosen.includes(i));
+  for(let j=0;j<teams;j++)spawn(s,f.id,j&&near[j-1]!=null?near[j-1]:f.home);
+ }
+ s.log=['Campaign opened. '+cfg.story];observe(s);return s;
+}
+function spawn(s,f,at){
+ let u={id:++s.serial,f,at,hp:10,spirit:6,stock:5,guard:0};
+ Service.create(s,u);s.units.push(u);return u
+}
+const relation=(s,i,j)=>i===j?'ally':j<0?'unclaimed':s.cfg.rel[i][j];
+const friendly=(s,i,j)=>relation(s,i,j)==='ally';
+const label=(s,i)=>s.b.names[i]||terrain[s.b.t[i]]+' '+s.b.codes[i];
+function vision(s,f){
+ if(!s.cfg.fog)return new Set(s.b.t.map((_,i)=>i));
+ let q=[],seen=new Set();
+ for(let u of s.units)if(friendly(s,f,u.f)&&!seen.has(u.at)){q.push(u.at);seen.add(u.at)}
+ for(let i of s.sites)if(friendly(s,f,s.owner[i])&&!seen.has(i)){q.push(i);seen.add(i)}
+ for(let j=0;j<Math.max(1,scales[s.cfg.scope].radius-(s.weather==='Mist'?2:0));j++){
+  let next=[];for(let i of q)for(let a of index(s.b).around[i])if(!seen.has(a)){seen.add(a);next.push(a)}
+  q=next;
+ }
+ return seen
+}
+function observe(s){
+ let v=vision(s,s.cfg.player);
+ for(let i of v)delete s.memory[i];
+ for(let u of s.units)if(v.has(u.at)&&!friendly(s,s.cfg.player,u.f))s.memory[u.at]={f:u.f,turn:s.turn};
+ for(let i in s.memory)if(s.turn-s.memory[i].turn>4)delete s.memory[i];
+}
+function steps(s){return Math.max(3,scales[s.cfg.scope].steps-(s.weather==='Rain'?1:0))}
+function route(s,from,to,limit=Infinity){
+ if(from===to)return [];
+ let {b}=s,edges=index(b).around;
+ if(b.t[to]==null||b.t[to]===4)return null;
+ // Bucketed shortest paths with integer terrain costs.
+ let bags=[[from]],ds=new Map([[from,0]]),prev=new Map();
+ for(let d=0;d<bags.length&&d<=limit;d++){
+  for(const i of bags[d]||[]){
+   if(ds.get(i)!==d)continue;
+   if(i===to){let out=[];while(to!==from){out.push(to);to=prev.get(to)}return out.reverse()}
+   for(let n of edges[i]){
+    let next=d+cost[b.t[n]];
+    if(next<=limit&&next<(ds.has(n)?ds.get(n):Infinity)){
+     ds.set(n,next);prev.set(n,i);(bags[next]||(bags[next]=[])).push(n)
+    }
+   }
+  }
+ }
+ return null
+}
+function supply(s,u){
+ return s.sites.some(i=>friendly(s,u.f,s.owner[i])&&dist(s.b,i,u.at)<=scales[s.cfg.scope].range)
+}
+function plan(s,id,type,to){
+ let u=s.units.find(t=>t.id===id);check(!s.done&&u&&u.f===s.cfg.player,'Select a friendly formation.');
+ check(['march','guard','recover'].includes(type),'Unknown order.');
+ if(type==='march')check(route(s,u.at,to)!==null,'No land route.');
+ s.orders[id]={type,to:type==='march'?to:u.at};
+}
+function recruit(s,f){
+ check(!s.done&&s.owner[f.home]===f.id&&f.funds>=8&&s.units.filter(u=>u.f===f.id).length<30,'Requires your home, 8 credits and a free roster slot.');
+ f.funds-=8;return spawn(s,f.id,f.home);
+}
+function treaty(s,i,j,r){
+ check(i!==j&&['enemy','neutral','ally'].includes(r),'Invalid relation');
+ s.cfg.rel[i][j]=s.cfg.rel[j][i]=r;observe(s)
+}
+function auto(s,u,rand,visible){
+ const f=s.f[u.f],g=f.style;
+ if(u.readiness<30||u.hp<=(g==='Bold'?2:5)||u.stock<=1)return {type:'recover'};
+ if(s.sites.includes(u.at)&&s.owner[u.at]===u.f&&g==='Guardian'&&rand()<.72)return {type:'guard'};
+ let best=-Infinity,to=u.at;
+ const hasGoals=s.sites.some(j=>['unclaimed','enemy'].includes(relation(s,u.f,s.owner[j])));
+ for(const i of s.sites){
+  const r=relation(s,u.f,s.owner[i]);
+  if(s.owner[i]===u.f&&hasGoals)continue;
+  if(r==='neutral'||(r==='ally'&&s.owner[i]!==u.f))continue;
+  let weight=(s.owner[i]===u.f?0:r==='unclaimed'?(g==='Builder'?18:11):(g==='Bold'?19:12));
+  if(i===f.home&&s.owner[i]!==u.f)weight+=25;
+  if(visible.has(i)&&s.units.some(t=>t.at===i&&relation(s,u.f,t.f)==='enemy'))weight+=g==='Bold'?3:-2;
+  const value=weight+rand()*5-dist(s.b,u.at,i)*Math.min(.8,15/Math.sqrt(s.b.xy.length));
+  if(value>best){best=value;to=i}
+ }
+ return to===u.at?{type:'guard'}:{type:'march',to}
+}
+function resolve(s){
+ check(!s.done,'Campaign finished.');
+ const currentWeather=s.weather,rand=rng(s.cfg.seed+'#'+s.turn),player=s.cfg.player,L=[],before=vision(s,player);
+ let add=x=>L.push(x),actors=s.f.map(f=>vision(s,f.id));
+ for(const f of s.f)if(f.id!==player&&f.funds>=8&&s.owner[f.home]===f.id&&s.units.filter(u=>u.f===f.id).length<Math.min(30,s.cfg.teams+3))recruit(s,f);
+ let plans={},keep={};
+ for(let u of s.units){
+  let o=u.f===player?s.orders[u.id]||{type:'guard'}:auto(s,u,rand,actors[u.f]);
+  let path=o.type==='march'?route(s,u.at,o.to):[];
+  let budget=steps(s),trail=[];
+  for(let i of path||[]){budget-=cost[s.b.t[i]];if(budget<0)break;trail.push(i)}
+  plans[u.id]={o,trail,moved:0};
+  u.guard=o.type==='guard'?2:0;
+  if(o.type==='recover'){
+   u.hp=Math.min(10,u.hp+(supply(s,u)?3:1));u.spirit=Math.min(8,u.spirit+2);u.stock=Math.min(5,u.stock+2)
+  }
+ }
+ let contested=new Set(),halt=new Set();
+ for(let k=0;k<steps(s);k++){
+  const prev=s.units.map(u=>u.at);
+  const dest=s.units.map(u=>!halt.has(u.id)&&plans[u.id].trail[k]!=null?plans[u.id].trail[k]:u.at);
+  // Hostile exchanges meet at the same cell. Resolve all changes together.
+  for(let i=0;i<dest.length;i++)for(let j=0;j<i;j++)if(prev[i]!==prev[j]&&dest[i]===prev[j]&&dest[j]===prev[i]&&relation(s,s.units[i].f,s.units[j].f)==='enemy')dest[i]=dest[j]=Math.min(prev[i],prev[j]);
+  const stacks=new Map();
+  s.units.forEach((u,i)=>{if(u.at!==dest[i])plans[u.id].moved++;u.at=dest[i];if(!stacks.has(u.at))stacks.set(u.at,[]);stacks.get(u.at).push(u)});
+  for(let [cell,stack] of stacks)if(stack.some(u=>stack.some(v=>relation(s,u.f,v.f)==='enemy'))){
+   contested.add(cell);stack.forEach(u=>halt.add(u.id))
+  }
+ }
+ const after=vision(s,player),damage={};
+ for(let cell of contested){
+  let stack=s.units.filter(u=>u.at===cell);
+  for(let u of stack){
+   const rivals=stack.filter(v=>relation(s,u.f,v.f)==='enemy');
+   if(!rivals.length)continue;
+   const pressure=rivals.reduce((v,r)=>v+(r.hp*.35+r.spirit*.34+(r.stock?1:0)+Service.tier(r)*.45)*(.65+r.readiness*.0035)*(.75+rand()*.5),0);
+   const group=stack.filter(v=>friendly(s,u.f,v.f)).length;
+   damage[u.id]=Math.max(1,Math.round(pressure/(group*1.75)-u.guard-bonus[s.b.t[cell]]*.5));
+  }
+  if(before.has(cell)||after.has(cell))add('Contest at '+label(s,cell)+' · '+stack.map(u=>s.f[u.f].name+' #'+u.id+' −'+(damage[u.id]||0)).join(', '));
+ }
+ for(let u of s.units){
+  if(damage[u.id]){u.hp-=damage[u.id];u.spirit=Math.max(1,u.spirit-1)}
+  const old=Service.rank(u),p=plans[u.id];
+  Service.finish(s,u,p.o.type,p.moved,!!damage[u.id]);
+  if(u.f===player){
+   if(u.hp<=0)add(u.name+' #'+u.id+' dissolved.');
+   else if(old!==Service.rank(u))add(u.name+' #'+u.id+' became '+Service.rank(u)+'.')
+  }
+ }
+ s.units=s.units.filter(u=>u.hp>0);
+ for(let i of s.sites){
+  let occupants=s.units.filter(u=>u.at===i).sort((a,b)=>b.hp-a.hp||a.id-b.id);
+  if(!occupants.length)continue;
+  let prev=s.owner[i],f=occupants[0].f;
+  if(occupants.some(u=>!friendly(s,f,u.f))||relation(s,f,prev)==='neutral'||friendly(s,f,prev))continue;
+  s.owner[i]=f;add(s.f[f].name+' claimed '+label(s,i)+'.')
+ }
+ for(let u of s.units){
+  if(!s.sites.includes(u.at)&&[ 'unclaimed','enemy'].includes(relation(s,u.f,s.owner[u.at]))&&!s.units.some(v=>v.at===u.at&&!friendly(s,u.f,v.f)))s.owner[u.at]=u.f;
+  u.stock=Math.max(0,Math.min(5,u.stock+(supply(s,u)?2:-1)));
+  if(!u.stock){u.spirit=Math.max(1,u.spirit-1);u.hp=Math.max(1,u.hp-1)}
+  let o=plans[u.id].o;
+  if(u.f===player&&o.type==='march'&&o.to!==u.at)keep[u.id]=o;
+ }
+ s.orders=keep;
+ for(const f of s.f){
+  const held=s.sites.filter(i=>s.owner[i]===f.id).length;
+  f.score+=held;f.funds+=held*scales[s.cfg.scope].income;
+  f.streak=held>s.sites.length/2?f.streak+1:0;
+ }
+ if(s.cfg.events){
+  s.weather=['Clear','Clear','Rain','Mist','Clear'][Math.floor(rand()*5)];
+  if(rand()<.22){let f=s.f[Math.floor(rand()*s.f.length)];f.funds+=4;add(f.name+' received 4 relief credits.')}
+ }else s.weather='Clear';
+ for(const e of s.timeline||[])if(e.turn===s.turn){
+  const f=s.f[e.a],g=s.f[e.b];
+  add(e.text);
+  if(e.type==='Grant 8 credits'){f.funds+=8;add(f.name+' received 8 credits.')}
+  if(e.type==='Reinforcement'){
+   if(s.owner[f.home]===f.id&&s.units.filter(u=>u.f===f.id).length<30){spawn(s,f.id,f.home);add(f.name+' raised a formation.')}
+   else add(f.name+' could not raise a formation.')
+  }
+  if(['ally','neutral','enemy'].includes(e.type)){
+   s.cfg.rel[f.id][g.id]=s.cfg.rel[g.id][f.id]=e.type;add(f.name+' / '+g.name+' · '+e.type);
+  }
+  if(['Rain','Clear','Mist'].includes(e.type)){s.weather=e.type;add('Next weather · '+e.type)}
+ }
+ const alive=f=>s.units.some(u=>u.f===f.id)||s.owner[f.home]===f.id;
+ const winners=s.f.filter(f=>f.streak>=3),left=s.f.filter(alive);
+ if(s.cfg.goal!=='Sandbox'){
+  if(s.cfg.goal==='Majority'&&winners.length)s.done=winners[0].name+' held the majority for three turns.';
+  else if(left.length<=1)s.done=left.length?left[0].name+' is the last faction standing.':'All factions eliminated.';
+  else if(s.turn>=s.cfg.rounds){
+   let high=Math.max(...s.f.map(f=>f.score)),end=s.f.filter(f=>s.cfg.goal==='Endurance'?s.owner[f.home]===f.id&&s.units.some(u=>u.f===f.id):f.score===high);
+   s.done=end.length?'Result · '+end.map(f=>f.name).join(' + ')+(s.cfg.goal==='Endurance'?' survived.':' led on points. '):'No faction survived with its home.'
+  }
+ }
+ const me=s.f[player];add(me.name+' · '+me.score+' points · '+me.funds+' credits.');
+ s.log=L;s.journal.push({turn:s.turn,weather:currentWeather,events:L});s.turn++;observe(s);return s;
+}
+return {Service,settings,scales,terrain,cost,colors,copy,check,gen,importBoard,validateBoard,defaults,start,index,dist,vision,observe,route,steps,supply,plan,recruit,treaty,resolve,relation,label,component};
+})();
+// Import/export, campaign timeline and lore. No network access.
+const Campaign=(()=>{
+const {check,copy}=M;
+function verify(s){
+ check(s&&s.cfg&&Object.keys(M.scales).includes(s.cfg.scope)&&Array.isArray(s.f)&&s.f.length>=2&&s.f.length<=12&&Number.isInteger(s.cfg.player)&&s.f[s.cfg.player],'Unknown campaign.');
+ check(Number.isInteger(s.cfg.rounds)&&s.cfg.rounds>0&&s.cfg.rounds<=500&&Number.isSafeInteger(s.serial)&&s.serial>=0&&typeof s.cfg.story==='string'&&['Clear','Rain','Mist'].includes(s.weather),'Invalid campaign settings.');
+ check(s.journal.every(j=>Array.isArray(j.events))&&Object.values(s.memory).every(m=>Number.isInteger(m.turn)),'Bad history.');
+ check(Array.isArray(s.timeline||[])&&(s.timeline||[]).every(e=>Number.isInteger(e.a)&&Number.isInteger(e.b)&&s.f[e.a]&&s.f[e.b]&&typeof e.text==='string'&&Number.isInteger(e.turn)&&typeof e.type==='string'&&(!['ally','neutral','enemy'].includes(e.type)||e.a!==e.b)),'Bad event schedule.');
+ M.validateBoard(s.b);
+ const valid=i=>Number.isInteger(i)&&i>=0&&i<s.b.xy.length,pass=i=>valid(i)&&s.b.t[i]!==4;
+ check(s.f.every((f,j)=>f.id===j&&typeof f.name==='string'&&f.name.trim()&&/^#[a-f0-9]{6}$/i.test(f.color)&&pass(f.home)&&s.sites.includes(f.home)&&[f.funds,f.score,f.streak].every(Number.isFinite)),'Damaged faction data.');
+ check(s.sites.length<=200&&new Set(s.sites).size===s.sites.length&&s.sites.every(pass)&&new Set(s.f.map(f=>f.home)).size===s.f.length,'Bad objectives.');
+ for(let f of s.f)for(let g of s.f)check(['ally','neutral','enemy'].includes(s.cfg.rel[f.id][g.id])&&s.cfg.rel[f.id][g.id]===s.cfg.rel[g.id][f.id]&&(f!==g||s.cfg.rel[f.id][g.id]==='ally'),'Bad diplomatic matrix.');
+ check(s.owner.length===s.b.xy.length&&s.owner.every(i=>Number.isInteger(i)&&(i===-1||s.f[i])),'Bad control layer.');
+ check(Array.isArray(s.units)&&s.units.length<=360&&new Set(s.units.map(u=>u.id)).size===s.units.length&&s.units.every(u=>Number.isInteger(u.id)&&u.id>0&&u.id<=s.serial&&pass(u.at)&&Number.isInteger(u.f)&&s.f[u.f]&&[u.hp,u.stock,u.spirit].every(Number.isFinite)),'Invalid formation.');
+ check(Number.isInteger(s.turn)&&s.turn>0&&Array.isArray(s.log)&&Array.isArray(s.lore)&&Array.isArray(s.journal)&&s.orders&&s.memory,'Missing state.');
+ check(Object.keys(s.orders).every(id=>s.units.some(u=>String(u.id)===id&&u.f===s.cfg.player)&&pass(s.orders[id].to)&&['march','recover','guard'].includes(s.orders[id].type)),'Invalid orders.');
+ check(Object.keys(s.memory).every(i=>valid(+i)&&Number.isInteger(s.memory[i].f)&&s.f[s.memory[i].f]),'Invalid contacts.');
+ check(s.lore.every(e=>typeof e.name==='string'&&typeof e.content==='string'&&Array.isArray(e.keys)&&e.keys.every(k=>typeof k==='string')),'Invalid lore.');
+ M.Service.verify(s);return s;
+}
+function load(o){
+ check(['meridian-save','meridian-scenario'].includes(o.format)&&[1,2].includes(o.version)&& (o.version===1||o.state?.serviceVersion===1),'Choose a Meridian save or scenario file.');
+ return verify(o.state)
+}
+function lore(o){
+ const d=o.data||o;
+ check(Array.isArray(d.entries),'Choose a native Marinara lorebook export.');
+ const off=new Set((d.folders||[]).filter(f=>f.enabled===false).map(f=>f.id));
+ for(let i=0;i<(d.folders||[]).length;i++){
+  let before=off.size;for(let f of d.folders)if(off.has(f.parentFolderId))off.add(f.id);if(before===off.size)break
+ }
+ const result=d.entries.filter(e=>e.enabled!==false&&!off.has(e.folderId)&&typeof e.content==='string'&&e.content.trim()).map(e=>({
+  name:String(e.name||'Note'),content:e.content,keys:Array.isArray(e.keys)?e.keys.filter(k=>typeof k==='string'&&k.trim()):[],constant:!!e.constant,book:String(d.lorebook&&d.lorebook.name||'Imported')
+ }));
+ check(result.length>0,'No enabled entries.');return result;
+}
+function match(s,i){
+ const ctx=[s.cfg.title,s.f[s.cfg.player].name,s.b.names[i],s.b.notes[i],s.b.codes[i],M.terrain[s.b.t[i]],s.weather,...s.log].join(' ').toLowerCase();
+ return s.lore.filter(e=>e.constant||e.keys.some(k=>ctx.includes(k.toLowerCase())))
+}
+function report(s,i){
+ const me=s.cfg.player,v=M.vision(s,me);
+ const data=['Meridian · '+s.cfg.title,s.cfg.scope+' / Turn '+s.turn+' / '+s.weather,s.cfg.story,'Focus · '+M.label(s,i)+' ('+s.b.codes[i]+')',s.b.notes[i]||'','', 'Public standings'];
+ for(let f of s.f)data.push(f.name+' · '+(me===f.id?'player':M.relation(s,me,f.id))+' · '+f.score+' points · '+s.sites.filter(a=>s.owner[a]===f.id).length+' objectives');
+ data.push('','Known formations');
+ for(let u of s.units)if(v.has(u.at))data.push(s.f[u.f].name+' #'+u.id+' · '+M.label(s,u.at)+(M.relation(s,me,u.f)==='ally'?' · '+u.name+' / '+s.commands[u.f][u.command]+' · '+M.Service.rank(u)+' · readiness '+u.readiness+'% · strength '+u.hp+'/10':''));
+ data.push('','Latest report',...s.log,'','Selected setting notes',...match(s,i).slice(0,6).map(e=>e.name+' — '+e.content.slice(0,700)));
+ return data.join('\n')
+}
+function archive(){
+ let db=null;
+ async function connect(){
+  if(!db)db=await new Promise((ok,bad)=>{
+   const r=indexedDB.open('meridian.campaigns.v1',1);
+   r.onupgradeneeded=()=>r.result.createObjectStore('slots');r.onsuccess=()=>ok(r.result);r.onerror=()=>bad(r.error);r.onblocked=()=>bad(Error('Storage blocked'))
+  });
+  return db
+ }
+ async function run(method,...args){
+  let base=await connect();return new Promise((ok,bad)=>{
+   const tx=base.transaction('slots',method==='get'?'readonly':'readwrite'),r=tx.objectStore('slots')[method](...args);
+   tx.oncomplete=()=>ok(r.result);tx.onabort=tx.onerror=()=>bad(tx.error||Error('Storage error'))
+  })
+ }
+ return {get:k=>run('get',k),put:(k,v)=>run('put',v,k),close:()=>{if(db)db.close()}}
+}
+return {load,lore,verify,match,report,archive}
+})();
+// Screen-space renderer. Coordinates are odd-r, pointy-top.
+function theater(canvas,pick,scaleText,later){
+ const ctx=canvas.getContext('2d'),tau=Math.PI*2,rt=Math.sqrt(3),hands=new Map();
+ let cx=0,cy=0,z=32,w=1,h=1,s,focus,unit,layer='Land',showGrid=true,showLabels=true,pending=false,drag=false;
+ const palette=['#b8b985','#547f65','#9e927e','#d4ac7d','#39697a','#71a598','#d6c596'];
+ function pos(i){let [a,b]=s.b.xy[i];return [a+(b&1)*.5,b*rt/2]}
+ function pixel(i){let [a,b]=pos(i);return [(a-cx)*z+w/2,(b-cy)*z+h/2]}
+ function center(i){[cx,cy]=pos(i);schedule()}
+ function fit(){
+  let a=Infinity,b=Infinity,c=-Infinity,d=-Infinity;
+  s.b.xy.forEach((p,i)=>{let [x,y]=pos(i);a=Math.min(a,x);b=Math.min(b,y);c=Math.max(c,x);d=Math.max(d,y)});
+  cx=(a+c)/2;cy=(b+d)/2;z=Math.max(.7,Math.min((w-24)/(c-a+1.5),(h-68)/(d-b+1.5),80));schedule()
+ }
+ function zoom(n,x=w/2,y=h/2){
+  let q=Math.min(150,Math.max(.7,z*n));cx+=(x-w/2)*(1/z-1/q);cy+=(y-h/2)*(1/z-1/q);z=q;schedule()
+ }
+ function at(x,y){
+  let a=(x-w/2)/z+cx,b=(y-h/2)/z+cy,nearest=null,d=.58;
+  for(let j=Math.round(b/.8660254)-1;j<=Math.round(b/.8660254)+1;j++){
+   let i=M.index(s.b).map.get(Math.round(a-(j&1)*.5)+','+j);
+   if(i==null)continue;
+   let [u,v]=pos(i),r=Math.hypot(u-a,v-b);if(r<=d){d=r;nearest=i}
+  }
+  return nearest
+ }
+ function hex(x,y,r){ctx.beginPath();for(let k=0;k<6;k++)ctx.lineTo(x+Math.sin(k*tau/6)*r,y+Math.cos(k*tau/6)*r);ctx.closePath()}
+ function path(pts,color,size=1,fill=false){
+  ctx.beginPath();for(let [x,y] of pts)ctx.lineTo(x,y);
+  if(fill){ctx.fillStyle=color;ctx.fill()}else{ctx.lineWidth=size;ctx.strokeStyle=color;ctx.stroke()}
+ }
+ function dot(x,y,r,col){ctx.beginPath();ctx.arc(x,y,r,0,tau);ctx.fillStyle=col;ctx.fill()}
+ function text(x,y,t,col,size=11,bg){
+  ctx.font='bold '+size+'px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+  if(bg){let half=ctx.measureText(t).width/2+5;ctx.fillStyle=bg;ctx.fillRect(x-half,y-size*.72,2*half,size*1.5)}
+  ctx.fillStyle=col;ctx.fillText(t,x,y)
+ }
+ function texture(t,x,y,i){
+  ctx.save();ctx.translate(x,y);ctx.scale(z/44,z/44);
+  let noise=k=>{let v=Math.sin(37*i+k*73.1)*4523;return v-Math.floor(v)};
+  if(t===1){
+   for(let a=0;a<7;a++){
+    let u=noise(a)*24-12,v=noise(a+12)*22-10;
+    path([[u-5,v+5],[u,v-7],[u+5,v+5]],'#254f44',1,true);
+    path([[u-5,v+5],[u,v-7],[u,v+2]],'#87a568',1,true)
+   }
+  }else if(t===2){
+   for(let a=-1;a<=1;a++){let u=a*8,v=a*a*6;
+    path([[u-10,v+6],[u,v-14],[u+9,v+6]],'#615c58',1,true);
+    path([[u-10,v+6],[u,v-14],[u,v+1]],'#dbc9a1',1,true);
+    path([[u-4,v-6],[u,v-14],[u+4,v-6],[u,v-8]],'#f6e8cf',1,true)}
+  }else if(t===3){
+   ctx.rotate((i%3-1)*.2);
+   for(let u of [-11,-2,7])for(let v of [-10,1]){
+    ctx.fillStyle='#915c47';ctx.fillRect(u,v,7,9);ctx.fillStyle='#f3dbac';ctx.fillRect(u,v,7,4)}
+  }else if(t===4||t===5){
+   for(let j=-1;j<=1;j++){
+    let v=j*7;path([[-11,v],[-5,v+2],[1,v],[7,v+2],[12,v]],t===4?'#6298a2':'#477f76',1.2);
+    if(t===5)path([[j*6-2,v-4],[j*6,v],[j*6+2,v-6]],'#52693d',1.2)
+   }
+  }else if(t===0){
+   for(let j=0;j<6;j++){let u=noise(j)*24-12,v=noise(9+j)*20-10;path([[u-2,v-2],[u,v+2],[u+1,v-3]],'#919961',1.1)}
+  }else path([[-18,8],[-4,-3],[6,0],[18,-8]],'#957959',3);
+  ctx.restore()
+ }
+ function draw(){
+  if(!s||!w||!h)return;
+  const {b,cfg}=s,me=cfg.player,visible=M.vision(s,me),sites=new Set(s.sites),stacks=new Map(),labels=[];
+  ctx.fillStyle='#0e202a';ctx.fillRect(0,0,w,h);
+  for(let u of s.units)if(visible.has(u.at)){
+   if(!stacks.has(u.at))stacks.set(u.at,[]);
+   stacks.get(u.at).push(u)
+  }
+  const reach=new Set();
+  if(layer==='Supply')for(let i of s.sites)if(M.relation(s,me,s.owner[i])==='ally')reach.add(i);
+  for(let i=0;i<b.xy.length;i++){
+   let [x,y]=pixel(i);if(x< -z||x>w+z||y< -z||y>h+z)continue;
+   let t=b.t[i],own=s.owner[i],known=visible.has(i)||sites.has(i),col=own>=0&&known?s.f[own].color:null;
+   hex(x,y,z/rt+.27);ctx.fillStyle=layer==='Control'&&col?col:palette[t];ctx.fill();
+   if(showGrid&&z>=9){ctx.lineWidth=.78;ctx.strokeStyle='#122d365a';ctx.stroke()}
+   if(z>=22&&layer==='Land')texture(t,x,y,i);
+   if(layer==='Supply'){
+    let ok=false;for(let j of reach)if(M.dist(b,i,j)<=M.scales[cfg.scope].range){ok=true;break}
+    hex(x,y,z/rt);ctx.fillStyle=ok?'#1fe3ab65':'#532d4366';ctx.fill()
+   }
+   if(!visible.has(i)){hex(x,y,z/rt+.3);ctx.fillStyle='#12243586';ctx.fill()}
+   if(sites.has(i)){
+    let r=Math.max(4,Math.min(14,z*.34));dot(x,y,r+2,'#15212c');dot(x,y,r,col||'#e9c164');
+    if(z>20)text(x,y,s.f.some(f=>f.home===i)?'★':'◆','#212524',Math.max(9,r));
+   }
+   if(showLabels&&b.names[i]&&((sites.has(i)&&z>16)||z>53))labels.push([x,y+Math.min(24,z*.42),b.names[i].slice(0,21)])
+  }
+  for(let u of s.units)if(u.f===me&&s.orders[u.id]&&s.orders[u.id].type==='march'){
+   let p=M.route(s,u.at,s.orders[u.id].to);if(!p)continue;
+   ctx.setLineDash([5,4]);path([u.at,...p].map(pixel),'#102a34',3);ctx.setLineDash([]);dot(...pixel(s.orders[u.id].to),5,'#fff8da')
+  }
+  for(let i in s.memory)if(!visible.has(+i)){let [x,y]=pixel(+i);text(x,y,'?',s.f[s.memory[i].f].color,13,'#11262e')}
+  for(let [i,us] of stacks){
+   let [x,y]=pixel(i),ids=Array.from(new Set(us.map(u=>u.f)));
+   let r=Math.max(4,Math.min(19,z*.37));if(sites.has(i))y-=r*.55;
+   ids.forEach((id,k)=>{
+    let a=x+(k-(ids.length-1)/2)*r*1.3,count=us.filter(u=>u.f===id).length;
+    ctx.fillStyle=us.some(u=>u.id===unit&&u.f===id)?'#fff5ca':'#0c222b';ctx.fillRect(a-r-2,y-r*.68-2,2*r+4,r*1.36+4);
+    ctx.fillStyle=s.f[id].color;ctx.fillRect(a-r,y-r*.68,2*r,r*1.36);
+    if(r>=8)text(a,y,s.f[id].name[0].toUpperCase()+(count>1?'×'+count:''),'#10262e',Math.min(12,r*.84))
+   })
+  }
+  if(focus!=null){hex(...pixel(focus),z/rt);ctx.strokeStyle='#fff5c2';ctx.lineWidth=2.5;ctx.stroke()}
+  const taken=[];
+  for(let [x,y,t] of labels){
+   let width=t.length*6.5+12;
+   if(taken.some(([a,b,l])=>Math.abs(a-x)<(l+width)/2&&Math.abs(b-y)<17))continue;
+   taken.push([x,y,width]);text(x,y,t,'#fff9de',11,'#10212bde')
+  }
+  scaleText.textContent=(b.unit||M.scales[cfg.scope].unit)+' / hex · '+layer
+ }
+ function schedule(){if(!pending){pending=true;const show=()=>{if(pending){pending=false;draw()}};requestAnimationFrame(show);later(show,80)}}
+ function resize(){let r=canvas.getBoundingClientRect();if(!r.width||!r.height)return;let dpi=Math.min(2,devicePixelRatio||1);if(w===r.width&&h===r.height&&canvas.width===Math.floor(w*dpi))return;w=r.width;h=r.height;canvas.width=w*dpi;canvas.height=h*dpi;ctx.setTransform(dpi,0,0,dpi,0,0);draw()}
+ const observer=new ResizeObserver(resize);observer.observe(canvas);
+ function local(e){let r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]}
+ canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);let p=local(e);hands.set(e.pointerId,p);drag=hands.size>1};
+ canvas.onpointermove=e=>{
+  let old=hands.get(e.pointerId);if(!old)return;let p=local(e);
+  if(hands.size===2){
+   let other=Array.from(hands.entries()).find(([id])=>id!==e.pointerId)[1];
+   let len=v=>Math.hypot(v[0]-other[0],v[1]-other[1]);
+   zoom(len(p)/Math.max(1,len(old)),(p[0]+other[0])/2,(p[1]+other[1])/2);drag=true
+  }else{
+   if(!drag&&Math.hypot(p[0]-old[0],p[1]-old[1])<4)return;
+   cx-=(p[0]-old[0])/z;cy-=(p[1]-old[1])/z;drag=true;schedule()
+  }
+  hands.set(e.pointerId,p)
+ };
+ canvas.onpointerup=e=>{if(hands.has(e.pointerId)&&!drag){let i=at(...local(e));if(i!=null)pick(i)}hands.delete(e.pointerId)};
+ canvas.onpointercancel=canvas.onlostpointercapture=e=>hands.delete(e.pointerId);
+ canvas.onwheel=e=>{e.preventDefault();zoom(e.deltaY>0?.82:1.22,...local(e))};
+ return {fit,center,zoom,resize,destroy:()=>observer.disconnect(),layer:v=>{layer=v;schedule()},grid:()=>{showGrid=!showGrid;schedule()},labels:()=>{showLabels=!showLabels;schedule()},set:(state,i,u)=>{s=state;focus=i;unit=u;schedule()},locate:i=>{z=Math.max(z,42);center(i)}}
+}
+function install(host,style,starter){
+'use strict';
+const node=document.createElement('div');
+node.id='meridian-campaign-host';
+const root=node.attachShadow({mode:'open'});
+document.body.appendChild(node);
+const $=id=>root.getElementById(id),esc=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const B=(cmd,t,cls='',off=false)=>'<button data-do="'+esc(cmd)+'" class="'+cls+'" '+(off?'disabled':'')+'>'+t+'</button>';
+const options=(a,v)=>a.map((t,i)=>'<option value="'+esc(t)+'" '+(t===v?'selected':'')+'>'+esc(t)+'</option>').join('');
+const select=(id,l,a,v)=>'<label>'+l+'<select id="'+id+'">'+options(a,v)+'</select></label>';
+const input=(id,l,v,p='')=>'<label>'+l+'<input id="'+id+'" value="'+esc(v)+'" '+p+'></label>';
+const tick=(id,label,v)=>'<label class="check"><input type="checkbox" id="'+id+'" '+(v?'checked':'')+'>'+label+'</label>';
+const card=t=>'<div class="panel">'+t+'</div>',row=t=>'<div class="row wrap">'+t+'</div>',two=t=>'<div class="two">'+t+'</div>';
+const cap=t=>'<div class="cap">'+esc(t)+'</div>',txt=t=>'<p>'+esc(t)+'</p>',dim=t=>'<small>'+esc(t)+'</small>';
+const tabs=['Map','Forces','Factions','Lore','History','Files'],icons=['⬡','▤','⚑','▥','◷','☰'];
+root.innerHTML='<style>'+style+'</style>'+B('show','⬡ Meridian').replace('<button','<button id="launch"')+
+ '<section id="shell" hidden><header><svg class="logo" viewBox="0 0 40 40"><path fill="none" stroke="#7ce2c7" stroke-width="2" d="M20 2 36 11V29L20 38 4 29V11Z"/><path fill="#ffcd7a" d="M20 6 27 29 20 24 13 29Z"/></svg><div class="title"><h1>Meridian</h1><div id="subtitle" class="dim"></div></div><div class="stat wide" id="fund"></div><div class="stat" id="clock"></div>'+B('commit','End turn','major').replace('<button','<button id="end"')+B('hide','×')+'</header>'+
+ '<div id="main"><div id="field"><canvas id="map" aria-label="Campaign hex board"></canvas><div id="tools">'+B('layer','Land').replace('<button','<button id="layer"')+B('center','Locate')+B('search','Find')+B('expand','⛶')+'</div><div id="north">↑ N</div><div id="scale"></div><div id="zoom">'+B('minus','−')+B('fit','Fit')+B('plus','+')+'</div></div><aside id="side"></aside></div><nav>'+tabs.map((t,i)=>B('tab:'+i,'<span>'+icons[i]+'</span>'+t)).join('')+'</nav><div id="shade" hidden><section id="modal"><div class="between"><h2 id="heading"></h2>'+B('close','×')+'</div><div id="body"></div></section></div><div id="toast" hidden></div><input id="file" type="file" accept=".json,application/json" hidden></section>';
+const later=(fn,ms)=>host?host.setTimeout(fn,ms):window.setTimeout(fn,ms);
+const cancelTimer=id=>host?host.clearTimeout(id):window.clearTimeout(id);
+const archive=Campaign.archive();
+let s=null,focus=0,uid=0,tab=0,layer=0,paint='',fileMode='',config=null,custom=null,history=[],timer=0,saveState='Ready',saved=true,disposed=false,init=false,revision=0;
+const board=theater($('map'),pick,$('scale'),later);
+const me=()=>s.f[s.cfg.player],unit=()=>s.units.find(u=>u.id===uid&&u.f===s.cfg.player);
+function toast(t){$('toast').textContent=t;$('toast').hidden=false;cancelTimer(timer);timer=later(()=>$('toast').hidden=true,3800)}
+function dialog(title,html){
+ $('heading').textContent=title;$('body').innerHTML='<div class="stack">'+html+'</div>';$('shade').hidden=false;$('modal').scrollTop=0;
+}
+function close(){$('shade').hidden=true}
+function download(filename,obj){
+ const url=URL.createObjectURL(new Blob([typeof obj==='string'?obj:JSON.stringify(obj)],{type:typeof obj==='string'?'text/plain':'application/json'}));
+ let a=document.createElement('a');a.href=url;a.download=filename;root.appendChild(a);a.click();a.remove();later(()=>URL.revokeObjectURL(url),20000);
+}
+function selectFile(mode){fileMode=mode;$('file').value='';$('file').click()}
+function pip(f){return '<span class="pip" style="background:'+f.color+'"></span>'+esc(f.name)}
+function faction(i){return i>=0?pip(s.f[i]):'Unclaimed'}
+function point(i){return esc(M.label(s,i))}
+function snapshot(){
+ const {b,journal,lore,...state}=s;
+ history.push({state:M.copy(state),at:journal.length});if(history.length>24)history.shift()
+}
+async function save(slot='auto'){
+ const n=++revision;
+ saveState='Saving…';saved=false;
+ try{
+  await archive.put(slot,M.copy(s));
+  if(n===revision){saveState=slot==='auto'?'Autosaved':'Saved slot '+slot;saved=true}
+  if(slot!=='auto')toast('Saved to slot '+slot)
+ }catch(e){saveState='Storage unavailable · export a save';toast(saveState)}
+ if(tab===5&&n===revision)render()
+}
+function use(state,persist=true){
+ s=Campaign.verify(state);history=[];uid=0;tab=0;paint='';focus=me().home;
+ close();render();board.resize();board.fit();
+ if(s.b.xy.length>1700)board.locate(focus);$('side').scrollTop=0;
+ if(persist)save()
+}
+function pick(i){
+ if(paint){
+  const occupied=s.units.some(u=>u.at===i);
+  if(paint==='site'){
+   if(s.b.t[i]===4||s.f.some(f=>f.home===i))return toast('Choose a land cell outside a home.');
+   if(s.sites.includes(i)){s.sites=s.sites.filter(a=>a!==i);s.owner[i]=-1}
+   else if(s.sites.length<200)s.sites.push(i);else return toast('200 objectives already placed.')
+  }else if(paint.startsWith('home')){
+   let f=s.f[+paint.split('-')[1]];
+   if(s.b.t[i]===4||occupied||s.sites.includes(i))return toast('Choose vacant land.');
+   s.owner[f.home]=-1;s.sites[s.sites.indexOf(f.home)]=i;f.home=i;
+   s.units.filter(u=>u.f===f.id).forEach(u=>u.at=i);s.owner[i]=f.id;paint='';
+  }else if(paint.startsWith('post')){
+   if(s.b.t[i]===4||s.units.some(u=>u.at===i&&u.f!==+paint.split('-')[1]))return toast('Choose clear land.');
+   let a=s.units.find(u=>u.id===+paint.split('-')[2]);a.at=i;delete s.orders[a.id];paint='';
+  }else{
+   if(+paint===4&&(s.sites.includes(i)||occupied))return toast('Move formations and objectives first.');
+   s.b.t[i]=+paint;if(+paint===4)s.owner[i]=-1;
+  }
+  s.memory={};s.orders={};M.observe(s);save()
+ }
+ focus=i;tab=0;render()
+}
+function choose(id){
+ let u=s.units.find(a=>a.id===id);
+ if(!u)return;
+ uid=id;focus=u.at;tab=0;paint='';$('shell').classList.remove('expand');board.locate(focus);render()
+}
+const describe=u=>u.name+' #'+u.id+' · '+u.hp+'/10 strength · '+u.stock+'/5 supply · '+u.spirit+'/8 morale';
+function roster(list){
+ return list.map(u=>{
+  const order=s.orders[u.id];
+  const a=order?(order.type==='march'?'→ '+point(order.to):esc(order.type)):'Hold';
+  return B('unit:'+u.id,'<div>'+pip(s.f[u.f])+' · '+esc(u.name)+' #'+u.id+' · '+point(u.at)+'<small>'+esc(M.Service.rank(u)+' · '+u.readiness+'% ready · '+u.hp+'/10 strength · '+u.stock+'/5 supply')+'</small></div><span class="tag">'+a+'</span>','unit '+(u.id===uid?'active':''))
+ }).join('')
+}
+function mapPanel(){
+ const i=focus,b=s.b,f=me(),u=unit(),v=M.vision(s,f.id),known=v.has(i)||s.sites.includes(i),last=s.memory[i];
+ let out='';
+ if(paint)out+=card(cap('Edit mode · '+(M.terrain[paint]||paint))+txt('Tap cells to apply. Editing clears pending orders.')+B('stop','Done editing','major'));
+ if(u&&!s.done){
+  let path=M.route(s,u.at,i),ord=s.orders[u.id],msg=ord?ord.type+(ord.type==='march'?' → '+M.label(s,ord.to):''):'Holding';
+  out+=card('<div class="between">'+cap('Selected · '+msg)+B('clear','×')+'</div>'+dim(describe(u))+
+   (u.at!==i?txt(path?path.length+' hexes · '+path.reduce((a,j)=>a+M.cost[b.t[j]],0)+' movement cost · '+M.steps(s)+' per turn':'No land route'):txt('Tap another hex to plot a march.'))+
+   row(B('march','March','major',!path||u.at===i)+B('guard','Guard')+B('recover','Recover')+B('cancel','Clear order','',!ord)+B('record:'+u.id,'Service record')));
+ }
+ out+=cap('Hex '+b.codes[i]+' · '+M.terrain[b.t[i]]+(s.sites.includes(i)?' · Objective':''));
+ out+='<div class="between"><h2>'+point(i)+'</h2>'+B('info','Guide')+'</div>';
+ out+=row((known?faction(s.owner[i]):'Unobserved')+dim(v.has(i)?'In view':last?'Last seen '+s.f[last.f].name+' · T'+last.turn:'Outside vision'));
+ let here=s.units.filter(a=>a.at===i&&v.has(i));
+ out+=roster(here.filter(a=>a.f===f.id));
+ for(let a of here.filter(a=>a.f!==f.id))out+=card(pip(s.f[a.f])+' #'+a.id+' · '+M.relation(s,f.id,a.f)+ (M.relation(s,f.id,a.f)==='ally'?'<br>'+dim(describe(a)):''));
+ if(!u&&!here.some(a=>a.f===f.id))out+=B('tab:1','Select a formation');
+ if(b.notes[i])out+=txt(b.notes[i]);
+ const matches=Campaign.match(s,i);
+ if(matches.length)out+=B('tab:3',matches.length+' matching lore entries');
+ if(s.turn===1&&!s.done)out+=row(B('edit','Edit board')+B('setup','New campaign'));
+ return out
+}
+function standings(){
+ return s.f.slice().sort((a,b)=>b.score-a.score).map(f=>{
+  let rel=M.relation(s,me().id,f.id);
+  return card('<div class="between"><b>'+pip(f)+'</b><span class="chip">'+f.score+' VP</span></div>'+txt((f===me()?'You':rel+' · '+f.style)+' · '+s.sites.filter(i=>s.owner[i]===f.id).length+' sites · '+f.streak+' consecutive majorities')+
+  dim('Home · '+M.label(s,f.home))+(rel==='ally'?txt(s.units.filter(u=>u.f===f.id).length+' formations · '+f.funds+' credits'):'')+
+  row(B('go:'+f.home,'Locate')+(f!==me()?B('talk:'+f.id,'Diplomacy','',!!s.done):'')))
+ }).join('')
+}
+function render(){
+ if(!s||disposed)return;
+ let f=me();$('subtitle').textContent=s.cfg.title+' · '+s.cfg.scope;
+ $('fund').innerHTML=pip(f)+'<b>'+f.score+' VP · '+f.funds+' cr</b>';
+ $('clock').innerHTML=dim(s.done?'Final':s.weather)+'<b>T'+(s.done?s.journal.length:s.turn)+(s.cfg.goal==='Sandbox'?'':' / '+s.cfg.rounds)+'</b>';
+ $('end').textContent=s.done?'Results':'End turn';
+ root.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('active',tab===i));
+ let out=s.done?card(cap('Campaign complete')+txt(s.done)+B('setup','New campaign')):'';
+ if(tab===0)out+=mapPanel();
+ if(tab===1){
+  let troops=s.units.filter(u=>u.f===f.id);
+  out+=cap(M.scales[s.cfg.scope].label+' · '+troops.length+' / 30')+
+   '<h2>'+pip(f)+'</h2>'+row(B('recruit','Raise formation · 8 cr','major',!!s.done||f.funds<8||s.owner[f.home]!==f.id||troops.length>=30)+dim(f.funds+' credits'))+
+   B('commands','Command roster & records','major')+dim('Select a formation, then tap its destination.')+roster(troops);
+  let vis=M.vision(s,f.id);
+  out+=cap('Other factions in view')+s.units.filter(u=>u.f!==f.id&&vis.has(u.at)).map(u=>B('go:'+u.at,pip(s.f[u.f])+' #'+u.id+' · '+point(u.at),'unit')).join('');
+ }
+ if(tab===2)out+=cap('Public standings')+txt(s.cfg.story)+B('matrix','Relations table')+standings();
+ if(tab===3){
+  let active=Campaign.match(s,focus);
+  out+=cap('Field library · '+s.lore.length+' entries')+row(B('book','Import lorebook')+B('note','Write note'))+B('brief','Brief for Marinara chat','major')+
+   dim('Matches names, cell codes, terrain, weather and recent reports. Tap entries to read.')+cap('In context · '+active.length);
+  const show=e=>'<details class="panel"><summary>'+esc(e.name)+'</summary><div class="report">'+esc(e.content)+'</div>'+txt(e.book+' · '+e.keys.join(', '))+B('delnote:'+s.lore.indexOf(e),'Remove from campaign','warn')+'</details>';
+  out+=active.map(show).join('')+cap('Other entries')+s.lore.filter(e=>!active.includes(e)).map(show).join('')
+ }
+ if(tab===4)out+=cap('Turn archive')+row(B('undo','Rewind one turn','',!history.length)+B('log','Export log'))+dim('Rewind restores orders and diplomacy at the start of resolution. Notes persist.')+s.journal.slice().reverse().map(j=>card(cap('Turn '+j.turn)+j.events.map(txt).join(''))).join('')+(!s.journal.length?txt(s.cfg.story):'');
+ if(tab===5)out+=cap('Campaign room')+row(B('setup','New campaign','major')+B('info','Rules'))+txt(s.cfg.title+' · '+s.b.xy.length+' hexes · '+s.cfg.goal)+dim(saveState)+
+  two(B('export','Export save')+B('import','Load file'))+
+  [1,2,3].map(n=>row(B('save:'+n,'Save '+n,'grow')+B('load:'+n,'Load '+n,'grow'))).join('')+
+  cap('Scenario workshop')+row(B('timeline','Schedule events','',s.turn!==1||!!s.done)+B('board','Export board')+B('scenario','Export scenario','',s.turn!==1||!!s.done)+B('edit','Edit board','',s.turn!==1||!!s.done))+
+  dim('For a new map, use New campaign → Load map. Import a saved scenario with Load file.')+
+  cap('Display')+row(B('grid','Grid')+B('labels','Labels')+B('fog',s.cfg.fog?'Fog on':'Fog off'))+B('finish','End campaign now','warn',!!s.done);
+ $('side').innerHTML='<div class="stack">'+out+'</div>';
+ board.set(s,focus,uid);
+}
+function setup(reset=true){
+ if(reset){config=M.defaults();custom=null}
+ let c=config;
+ dialog('New campaign',select('preset','Scenario',Object.keys(M.settings),c.preset||c.title)+input('title','Campaign name',c.title,'maxlength=80')+
+  '<label>Situation<textarea id="story" maxlength="3000">'+esc(c.story)+'</textarea></label>'+
+  two(select('scope','Scale',Object.keys(M.scales),c.scope)+select('goal','Victory',['Points','Majority','Endurance','Sandbox'],c.goal))+
+  dim(M.scales[c.scope].label+' · '+M.scales[c.scope].time+' per turn · '+M.scales[c.scope].steps+' movement · '+M.scales[c.scope].unit+' per generated hex')+
+  two(input('rounds','Turn limit',c.rounds,'type=number min=1 max=500')+input('seed','Seed',c.seed,'maxlength=50'))+
+  two(input('count','Factions · 2–12',c.count,'type=number min=2 max=12')+input('teams','Formations per side · 1–12',c.teams,'type=number min=1 max=12'))+
+  (custom?card(esc(custom.source)+' · '+custom.xy.length+' cells '+B('unmap','Remove map'))+input('unitSize','Distance per imported hex',custom.unit||'1 hex','maxlength=24'):
+  two(select('land','Landscape',['Coast','Highlands','Woodlands','Plains'],c.land)+input('size','Side · 9–200',c.size,'type=number min=9 max=200'))+B('loadmap','Load map from file'))+
+  row(tick('fogset','Fog of war',c.fog)+tick('events','Weather and events',c.events))+
+  '<div class="actions">'+B('sides','Choose factions →','full major')+'</div>')
+}
+function readSetup(){
+ const c=config;for(let k of ['title','story','scope','goal','seed','land','preset'])if($(k))c[k]=$(k).value.trim();
+ for(let [k,min,max] of [['rounds',1,500],['count',2,12],['teams',1,12],['size',9,200]])if($(k)){
+  c[k]=Number($(k).value);M.check(Number.isInteger(c[k])&&c[k]>=min&&c[k]<=max,k+' must be '+min+'–'+max)
+ }
+ if(custom)custom.unit=$('unitSize').value.trim()||'1 hex';
+ c.fog=$('fogset').checked;c.events=$('events').checked;c.player=Math.min(c.player,c.count-1);
+ M.check(c.title&&c.seed,'Give the campaign a title and seed.')
+}
+function sides(){
+ const c=config;
+ dialog('Factions',dim('Choose your side and set the relationship for every pair. Each other faction plays independently.')+
+ c.factions.slice(0,c.count).map((f,i)=>card(row('<label class="check"><input type="radio" name="player" value="'+i+'" '+(i===c.player?'checked':'')+'>Play '+(i+1)+'</label><input aria-label="Color" type="color" id="color'+i+'" value="'+f.color+'"><input id="name'+i+'" maxlength="28" aria-label="Faction name" value="'+esc(f.name)+'">')+
+ select('style'+i,'AI personality',['Balanced','Builder','Guardian','Bold'],f.style))).join('')+
+ '<div class="actions">'+two(B('back','Back')+B('pairs','Relations →','major'))+'</div>')
+}
+function readSides(){
+ let c=config;c.player=+root.querySelector('input[name=player]:checked').value;
+ for(let i=0;i<c.count;i++)c.factions[i]={name:$('name'+i).value.trim(),color:$('color'+i).value,style:$('style'+i).value};
+ const a=c.factions.slice(0,c.count).map(f=>f.name.toLowerCase());M.check(a.every(Boolean)&&new Set(a).size===a.length,'Use a distinct name for each faction.')
+}
+function matrix(editing){
+ const c=editing?config:s.cfg,fs=editing?c.factions.slice(0,c.count):s.f;
+ let out=dim('Allies share vision and supply. Neutrals coexist. Only enemies contest a hex. Scores are individual.');
+ for(let i=0;i<fs.length-1;i++){
+  let part='<b>'+pip(fs[i])+(i===c.player?' (you)':'')+'</b>';
+  for(let j=i+1;j<fs.length;j++){
+   let rel=c.rel[i][j];part+='<div class="row"><span class="flex">'+pip(fs[j])+'</span>'+(editing?'<select aria-label="Relation" id="r'+i+'-'+j+'">'+options(['ally','neutral','enemy'],rel)+'</select>':esc(rel))+'</div>'
+  }
+  out+=card(part)
+ }
+ if(editing)out+=txt('Start replaces the current autosave. Manual slots are kept.')+'<div class="actions">'+two(B('sidesback','Back')+B('start','Start campaign','major'))+'</div>';
+ dialog('Diplomacy',out)
+}
+
+function schedulePanel(){
+ const events=s.timeline||[];
+ dialog('Scenario events',dim('Public events run after scoring on the chosen turn. Weather carries into the next turn. Scheduled events run even with random events off.')+
+ events.map((e,i)=>card(txt('T'+e.turn+' · '+e.type+' · '+s.f[e.a].name+' · '+e.text)+B('drop:'+i,'Remove'))).join('')+
+ input('when','After turn',1,'type=number min=1 max=9999')+input('headline','Bulletin','','maxlength=220')+
+ select('effect','Effect',['Bulletin','Grant 8 credits','Reinforcement','ally','neutral','enemy','Clear','Mist','Rain'],'Bulletin')+
+ select('sideA','Recipient or first party',s.f.map(f=>f.name),s.f[0].name)+select('sideB','Second party for relations',s.f.map(f=>f.name),s.f[1].name)+B('addevent','Schedule event','major'))
+}
+
+function recordSummary(u){
+ return txt(M.Service.rank(u)+' · '+u.xp+' XP · '+u.readiness+'% · '+M.Service.ready(u))+
+ dim((u.raised===null?'Joined before upgrade':'Raised T'+u.raised)+' · '+u.served+' turns · '+u.hexesMoved+' hexes moved · '+u.contests+' contests')
+}
+function commands(){
+ const id=me().id;
+ let out=cap(me().name+' / Command roster')+dim('Group orders replace individual orders. Tap a formation to edit its service record or change its parent command.');
+ s.commands[id].forEach((name,i)=>{
+  const group=s.units.filter(u=>u.f===id&&u.command===i);
+  const mean=group.length?Math.round(group.reduce((a,u)=>a+u.readiness,0)/group.length):0;
+  out+=card(row('<b>'+esc(name)+'</b>'+B('renamegroup:'+i,'Rename','',!!s.done))+
+   txt(group.length+' formations'+(group.length?' · '+mean+'% average readiness':''))+
+   group.map(u=>B('record:'+u.id,'<span>'+esc(u.name)+' #'+u.id+'<small>'+esc(M.Service.rank(u))+' · '+u.readiness+'% · '+esc(s.orders[u.id]?.type||'Hold')+'</small></span>›','unit')).join('')+
+   (group.length&&!s.done?row(['guard','recover','clear'].map(o=>B('group:'+i+':'+o,o+' all')).join('')):''))
+ });
+ const retired=s.retired.filter(u=>u.f===id);
+ out+=cap('Dissolved · '+retired.length)+retired.map(u=>card(txt(u.name+' #'+u.id+' · '+u.commandName+' · T'+u.lost)+recordSummary(u))).join('');
+ dialog('Chain of command',out)
+}
+function record(id){
+ const u=s.units.find(u=>u.id===id&&u.f===me().id);
+ if(!u)return;
+ const names=s.commands[u.f];
+ dialog('Service record',cap(u.name+' #'+id)+txt(names[u.command]+' · '+M.label(s,u.at))+recordSummary(u)+
+  txt(u.hp+'/10 strength · '+u.stock+'/5 supply · '+u.spirit+'/8 morale')+
+  dim('Seasoned at 4 XP, Veteran at 12. Movement and contests build experience. Guard and Recover restore readiness.')+
+  (s.done?'':input('call','Formation name',u.name,'maxlength=40')+select('groupName','Parent command',names,names[u.command])+B('editrecord:'+id,'Save record','major'))+
+  row(B('commands','All commands')+B('locateunit:'+id,'Show on map')))
+}
+
+function results(){
+ dialog(s.done||'Turn '+(s.turn-1),s.log.map(txt).join('')+(s.done?standings():'')+row(B('close','Continue','major')+B('brief','Chat brief')))
+}
+function search(){
+ let q=$('query').value.toLowerCase(),a=[];
+ for(let i=0;i<s.b.xy.length&&a.length<40;i++)if(q?(s.b.codes[i]+' '+M.label(s,i)).toLowerCase().includes(q):s.sites.includes(i))a.push(B('go:'+i,point(i)+' · '+esc(s.b.codes[i])));
+ $('hits').innerHTML=a.join('')||dim('No match')
+}
+async function action(raw){
+ const [cmd,k,r]=raw.split(':'),n=+k;
+ if(cmd==='show'){
+  $('launch').hidden=true;$('shell').hidden=false;
+  if(!init){
+   init=true;let a;
+   try{a=await archive.get('auto');if(a)Campaign.verify(a)}catch(e){a=null;toast('Could not restore autosave.')}
+   if(disposed)return;
+   if(a)use(a,false);else{let x=M.start(M.defaults());x.lore=M.copy(starter);use(x)}
+  }else board.resize();
+  return
+ }
+ if(cmd==='hide'){close();$('shell').hidden=true;$('launch').hidden=false;return}
+ if(cmd==='close')return close();
+ if(!s)return;
+ if(cmd==='tab'){tab=n;paint='';$('shell').classList.remove('expand');$('side').scrollTop=0;return render()}
+ if(cmd==='center')return board.locate(unit()?.at??focus);
+ if(cmd==='grid'||cmd==='labels'||cmd==='fit')return board[cmd]();
+ if(cmd==='plus'||cmd==='minus')return board.zoom(cmd==='plus'?1.5:1/1.5);
+ if(cmd==='expand')return $('shell').classList.toggle('expand');
+ if(cmd==='layer'){layer=(layer+1)%3;board.layer($('layer').textContent=['Land','Control','Supply'][layer]);return}
+ if(cmd==='search'){dialog('Find a place',input('query','Place or cell code','')+dim('Objectives first · up to 40 matches')+'<div class="stack" id="hits"></div>');search();return $('query').focus()}
+ if(cmd==='go'){close();paint='';uid=0;board.locate(n);$('shell').classList.remove('expand');return pick(n)}
+ if(cmd==='commands')return commands();
+ if(cmd==='record')return record(n);
+ if(cmd==='locateunit'){close();return choose(n)}
+ if(cmd==='renamegroup')return dialog('Rename command',input('groupTitle','Name',s.commands[me().id][n],'maxlength=40')+B('savegroup:'+n,'Save','major'));
+ if(cmd==='editrecord'||cmd==='savegroup'||cmd==='group'){
+  if(cmd==='editrecord')M.Service.edit(s,n,$('call').value,$('groupName').selectedIndex);
+  if(cmd==='savegroup')M.Service.rename(s,n,$('groupTitle').value);
+  if(cmd==='group')M.Service.order(s,n,r);
+  render();save();return commands()
+ }
+ if(cmd==='unit')return choose(n);
+ if(cmd==='timeline')return schedulePanel();
+ if(cmd==='drop'){s.timeline.splice(n,1);save();return schedulePanel()}
+ if(cmd==='addevent'){
+  const e={turn:+$('when').value,type:$('effect').value,text:$('headline').value.trim(),a:$('sideA').selectedIndex,b:$('sideB').selectedIndex};
+  M.check(Number.isInteger(e.turn)&&e.turn>=1&&e.turn<=9999&&e.text,'Set a valid turn and bulletin.');
+  M.check(!['ally','enemy','neutral'].includes(e.type)||e.a!==e.b,'Choose two different parties.');
+  if(!s.timeline)s.timeline=[];s.timeline.push(e);s.timeline.sort((a,b)=>a.turn-b.turn);save();return schedulePanel()
+ }
+ if(cmd==='setup')return setup();
+ if(cmd==='sides'){readSetup();return sides()}
+ if(cmd==='back'){readSides();return setup(false)}
+ if(cmd==='pairs'){readSides();return matrix(true)}
+ if(cmd==='matrix')return matrix(false);
+ if(cmd==='sidesback'||cmd==='start'){
+  for(let i=0;i<config.count;i++)for(let j=i+1;j<config.count;j++)config.rel[i][j]=config.rel[j][i]=$('r'+i+'-'+j).value;
+  if(cmd==='sidesback')return sides();
+  let a=M.start(config,custom||undefined);a.lore=M.copy(starter);return use(a)
+ }
+ if(cmd==='loadmap'){readSetup();return selectFile('map')}
+ if(cmd==='unmap'){readSetup();custom=null;return setup(false)}
+ if(cmd==='commit'){
+  if(s.done)return results();
+  return dialog('Resolve turn '+s.turn+'?',txt(s.weather+' · '+Object.keys(s.orders).length+' orders. Unassigned formations guard.')+txt(s.cfg.goal+' · '+me().score+' points')+row(B('close','Review')+B('resolve','Resolve all sides','major')))
+ }
+ if(cmd==='resolve'){snapshot();M.resolve(s);uid=0;paint='';render();save();return results()}
+ if(cmd==='undo'){
+  const h=history.pop();if(!h)return;
+  s={...h.state,b:s.b,lore:s.lore,journal:s.journal.slice(0,h.at)};uid=0;paint=''
+ }else if(cmd==='finish')return dialog('Close the campaign?',txt('Rank all factions by points now.')+B('rank','Finish','warn'));
+ else if(cmd==='rank'){snapshot();s.done='Points leader · '+s.f.filter(f=>f.score===Math.max(...s.f.map(g=>g.score))).map(f=>f.name).join(' + ');results()}
+ else if(cmd==='clear'){uid=0;return render()}
+ else if(cmd==='cancel')delete s.orders[uid];
+ else if(['march','guard','recover'].includes(cmd)){M.plan(s,uid,cmd,focus);toast('Order recorded');uid=0}
+ else if(cmd==='recruit'){let u=M.recruit(s,me());choose(u.id)}
+ else if(cmd==='talk')return dialog('Change relationship',txt(me().name+' & '+s.f[n].name+' · '+M.relation(s,me().id,n))+dim('Referee override. Takes effect immediately for both factions.')+row(['ally','neutral','enemy'].map(a=>B('treaty:'+k+':'+a,a)).join('')));
+ else if(cmd==='treaty'){M.treaty(s,me().id,n,r);close()}
+ else if(cmd==='fog'){s.cfg.fog=!s.cfg.fog;s.memory={};M.observe(s)}
+ else if(cmd==='edit'){
+  return dialog('Scenario workshop',cap('Selected · '+s.b.codes[focus])+input('place','Place name',s.b.names[focus]||'')+'<label>Place notes<textarea id="notes">'+esc(s.b.notes[focus])+'</textarea></label>'+B('rename','Save place')+
+  cap('Select a brush, then tap the map')+row(M.terrain.map((a,i)=>B('paint:'+i,a)).join('')+B('paint:site','Toggle objective','major'))+
+  cap('Reposition sides')+dim('Moving a home gathers all its formations. Each numbered button moves one formation. This view reveals all sides.')+
+  s.f.map(f=>card(pip(f)+row(B('paint:home-'+f.id,'Home')+s.units.filter(u=>u.f===f.id).map(u=>B('paint:post-'+f.id+'-'+u.id,'#'+u.id)).join('')))).join(''))
+ }
+ else if(cmd==='paint'){paint=k;uid=0;tab=0;close();$('side').scrollTop=0;return render()}
+ else if(cmd==='stop'){paint='';return render()}
+ else if(cmd==='rename'){s.b.names[focus]=$('place').value.trim();s.b.notes[focus]=$('notes').value.trim();close()}
+ else if(cmd==='book'||cmd==='import')return selectFile(cmd);
+ else if(cmd==='note')return dialog('Field note',input('entry','Title','')+input('keys','Keywords separated by commas',s.b.codes[focus])+'<label>Text<textarea id="prose"></textarea></label>'+tick('always','Always include',false)+B('add','Save note','major'));
+ else if(cmd==='add'){
+  M.check($('prose').value.trim(),'Enter note text.');
+  s.lore.push({name:$('entry').value.trim()||'Note',keys:$('keys').value.split(',').map(x=>x.trim()).filter(Boolean),content:$('prose').value,constant:$('always').checked,book:'Field notes'});close()
+ }
+ else if(cmd==='delnote')s.lore.splice(n,1);
+ else if(cmd==='brief')return dialog('Marinara brief','<textarea id="brief" style="height:44vh">'+esc(Campaign.report(s,focus))+'</textarea>'+row(B('copy','Copy','major')+B('text','Download text')));
+ else if(cmd==='copy'){
+  $('brief').select();try{await navigator.clipboard.writeText($('brief').value);toast('Copied')}catch(e){toast(document.execCommand('copy')?'Copied':'Select and copy manually.')}return
+ }
+ else if(cmd==='text')return download('Brief.txt',$('brief').value);
+ else if(cmd==='save')return dialog('Write slot '+n+'?',txt('Replaces any campaign in this slot.')+B('write:'+n,'Save','major'));
+ else if(cmd==='write'){close();return save(k)}
+ else if(cmd==='load'||cmd==='restore'){
+  let a=await archive.get(k);M.check(a,'Empty slot.');
+  if(cmd==='load')return dialog('Replace autosave?',txt(a.cfg.title+' · T'+a.turn)+B('restore:'+n,'Load slot '+n,'major'));
+  return use(a)
+ }
+ else if(cmd==='open')return use(pending);
+ else if(cmd==='log')return download('Meridian-log.json',s.journal);
+ else if(cmd==='board')return download('Meridian-board.json',{format:'meridian-board',version:1,board:s.b});
+ else if(cmd==='export'||cmd==='scenario'){
+  const type=cmd==='scenario'?'scenario':'save';
+  return download('Meridian-'+type+'-T'+s.turn+'.json',{format:'meridian-'+type,version:2,state:cmd==='scenario'?{...s,orders:{}}:s})
+ }
+ else if(cmd==='info'){
+  let a=M.scales[s.cfg.scope];
+  return dialog('Field guide',B('setup','New campaign','major')+cap(s.cfg.goal+' · '+s.cfg.scope)+txt(s.cfg.story)+
+   txt('Forces → choose a formation → tap a destination → March. Orders resolve together. March continues until arrival. Guard adds 2 protection. Recover restores strength, supply and morale.')+
+   txt(a.time+' per turn · '+M.steps(s)+' movement. Woods and marsh cost 2, ridge 3, water blocks movement. Other cells cost 1. Enemies meeting in a hex stop and contest it.')+
+   txt('Allied sites supply within '+a.range+' hexes. Empty supply reduces morale and strength. Each held site earns 1 VP and '+a.income+' credits per turn. Raise a formation for 8 at your home.')+
+   txt('Points awards the highest total at the limit. Majority requires over half of all sites for 3 turns or falls back to points. Endurance requires your home and a formation at the limit. Last faction standing wins early. Sandbox runs until closed.')+
+   txt('Allies share vision. Question marks show old sightings for up to four turns. Site ownership is public. Tap Land to cycle layers, Locate to zoom in, Fit to reset.')+
+   txt('Files holds saves and the workshop. Lore prepares a brief to paste into chat.'))
+ }
+ else return;
+ render();save()
+}
+let pending;
+function fail(e){toast(e.message||String(e))}
+root.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b)action(b.dataset.do).catch(fail)});
+root.addEventListener('input',e=>{if(e.target.id==='query')search()});
+root.addEventListener('change',async e=>{
+ try{
+  const t=e.target;
+  if(t.id==='preset'){config=M.defaults(t.value);custom=null;return setup(false)}
+  if(t.id==='scope'){readSetup();let a=M.scales[config.scope];config.size=a.size;config.teams=a.teams;return setup(false)}
+  if(t.id!=='file'||!t.files.length)return;
+  let o=JSON.parse(await t.files[0].text());
+  if(fileMode==='map'){
+   custom=M.importBoard(o);if(!custom.unit)custom.unit=/^q/i.test(custom.codes[0])?'¼ mi':/^v/i.test(custom.codes[0])?'1 mi':'1 hex';setup(false)
+  }else if(fileMode==='book'){
+   const arr=Campaign.lore(o);s.lore.push(...arr);render();save();toast(arr.length+' entries added')
+  }else{
+   pending=Campaign.load(o);dialog('Replace autosave?',txt(pending.cfg.title+' · turn '+pending.turn)+B('open','Open campaign','major'))
+  }
+ }catch(err){fail(err)}
+});
+root.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')action($('shade').hidden?'hide':'close')});
+if(host)host.onCleanup(()=>{disposed=true;cancelTimer(timer);board.destroy();archive.close();node.remove()});
+else action('show').catch(fail)
+}
+install(typeof marinara==='undefined'?null:marinara,"*{box-sizing:border-box}button,input,select,textarea{font:inherit;color:inherit}button,select{cursor:pointer}button,input,select,textarea{background:#1a3039;border:1px solid #38515a;border-radius:8px;min-height:42px;padding:8px 12px}button:hover,button.active{border-color:#63d5c9;background:#234549}button:disabled{opacity:.43;cursor:default}button:focus-visible,input:focus,select:focus,textarea:focus{outline:2px solid #ffcd73}button{font-weight:650;line-height:1.2}button.major{color:#11272b;background:#70dfc8;border-color:#70dfc8}button.warn{color:#ffad91}input,select,textarea{width:100%;min-width:0;font-size:16px}input[type=color]{padding:2px;width:46px}textarea{resize:vertical;min-height:82px}input[type=checkbox]{width:20px;min-height:20px;accent-color:#70dfc8}h1,h2,h3,p{margin:0}h1{font-size:20px;letter-spacing:-.6px}h2{font-size:21px}h3{font-size:16px}p{line-height:1.55;margin:8px 0;color:#c0d0d1}small,.dim{color:#a2b7bd;font-size:12px}strong{color:#fff5d8}.cap{font:700 11px/1.4 ui-monospace,monospace;letter-spacing:1.3px;text-transform:uppercase;color:#87d4c6}#shell,#launch{font:14px/1.4 system-ui,sans-serif;color:#f2f1e8;color-scheme:dark;text-align:left}#launch{position:fixed;bottom:calc(84px + env(safe-area-inset-bottom));right:12px;z-index:2147482000;background:#122933;border:1px solid #78d8c9;box-shadow:0 4px 18px #0005;border-radius:24px;font-weight:bold}#shell{position:fixed;top:0;bottom:0;left:0;right:0;z-index:2147482100;display:grid;grid-template-rows:auto 1fr auto;background:#0b171e;overscroll-behavior:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);isolation:isolate}#shell[hidden],[hidden]{display:none!important}header,nav,.row,.strip,.between{display:flex;align-items:center;gap:8px}header{padding:12px 18px;border-bottom:1px solid #34505a;background:#10232b}header .logo{width:38px;height:38px;flex:none}header .title,.flex{flex:1;min-width:0}.title div,.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}header .stat{padding:0 15px;border-left:1px solid #365059}header b{display:block;font-size:16px}#main{display:grid;grid-template-columns:minmax(0,1fr) 344px;min-height:0}#field{position:relative;overflow:hidden;background:#0e202b;min-height:0}canvas{position:absolute;top:0;left:0;width:100%;height:100%;display:block;touch-action:none}#tools,#scale,#zoom,#north{position:absolute;display:flex;gap:5px;filter:drop-shadow(0 2px 5px #08181f66)}#tools{left:12px;top:12px}#tools button,#zoom button{padding:7px 11px;background:#102731f2;min-height:39px;font-size:13px}#tools button.active{color:#8af3db}#zoom{right:10px;bottom:12px}#zoom button{min-width:40px;font-size:17px}#north{right:16px;top:13px;pointer-events:none;color:#fff3d0;font:bold 14px monospace;text-shadow:1px 1px 3px #10232b}#scale{left:12px;bottom:14px;font:11px monospace;padding:6px 9px;background:#112630df;border-radius:6px;pointer-events:none}aside{padding:17px;overflow:auto;min-height:0;background:#10232b;border-left:1px solid #2b444b;overscroll-behavior:contain}nav{padding:7px 12px;border-top:1px solid #31505a;background:#0d1e26;justify-content:center}nav button{border:1px solid transparent;background:none;min-width:98px;font-size:13px;color:#b4caca}nav button.active{color:#92ecd8}nav button span{display:block;font-size:19px;margin-bottom:2px}.between{justify-content:space-between}.wrap{flex-wrap:wrap}.stack{display:grid;gap:10px}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.panel{background:#172f38;padding:12px;border:1px solid #314c55;border-radius:10px;overflow-wrap:anywhere}.full{width:100%}.panel p{font-size:13px}.panel .row{margin-top:7px}.rule{height:1px;background:#35515a;margin:13px 0}.chip{border-radius:5px;color:#ffda8d;background:#422f22;padding:4px 7px;font:12px monospace}.pip{display:inline-block;vertical-align:middle;width:11px;height:11px;border-radius:3px;margin-right:6px}.unit{text-align:left;display:flex;align-items:center;justify-content:space-between;width:100%;min-height:54px;gap:5px;padding:9px}.unit small{font-weight:400;display:block;margin-top:4px}.check{display:flex;gap:8px;align-items:center}label{display:block;color:#bcd0d2;font-size:13px}label input,label select,label textarea{display:block;margin-top:5px;color:#fff}#shade{position:absolute;top:0;bottom:0;left:0;right:0;background:#051018bb;display:flex;align-items:center;justify-content:center;padding:12px;z-index:5}#modal{background:#10232b;border:1px solid #37515c;max-height:96%;width:min(700px,100%);overflow:auto;overscroll-behavior:contain;border-radius:15px;box-shadow:0 10px 65px #0006}#modal>.between{position:sticky;top:0;background:#10232b;padding:13px 17px;border-bottom:1px solid #2e4950;z-index:3}#body{padding:16px}#toast{position:absolute;z-index:9;bottom:84px;left:50%;transform:translateX(-50%);max-width:94%;width:max-content;background:#ffdf9b;color:#20252b;padding:11px 15px;border-radius:10px;box-shadow:0 2px 10px #0004;pointer-events:none}.report{white-space:pre-wrap;overflow-wrap:anywhere}.tag{font:12px ui-monospace,monospace;color:#ffda8d}details summary{cursor:pointer;padding:9px 0;font-weight:bold}.row>select,.row>input{flex:1;min-width:0}#body .actions{position:sticky;bottom:0;padding:8px 0;background:#10232b}.tiny{font-size:12px}.grow{flex:1}#brief{padding:6px 0}#shell ::selection{background:#28545e}\n@media(max-width:800px){#main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) min(33vh,285px)}aside{border-left:none;border-top:1px solid #39545c;padding:11px 14px}header{padding:8px 10px;gap:6px}header .logo{width:28px}header .stat{padding:0 6px}header h1{font-size:16px}.wide{display:none}header button{font-size:13px;padding:7px 9px}nav{gap:0;padding:4px 2px}nav button{flex:1;min-width:0;padding:6px 1px;font-size:11px}nav button span{font-size:17px}#tools{top:8px;left:8px}#tools button{min-height:36px;padding:6px 9px;font-size:12px}#scale{left:7px;bottom:9px}#zoom{bottom:7px;right:6px}#shell.expand #main{grid-template-rows:1fr 0}#shell.expand aside{visibility:hidden;padding:0}#shade{padding:5px}.panel{padding:10px}#body{padding:12px}#shell .two{gap:8px}}\n@media(max-height:530px) and (min-width:550px){#main{grid-template-columns:minmax(0,1fr) 255px;grid-template-rows:1fr}nav button span{display:none}header{padding:3px 8px}nav{padding:2px}}\n",[{"name": "The tally house", "content": "At dusk, each district sends a clerk carrying a brass token to the tally house. The benches reserved for the dissolved coastal assembly still stand empty.", "keys": ["Salt Charter"], "constant": false, "book": "The Charterlands"}, {"name": "The fruit ballot", "content": "Each orchard council keeps a ledger of harvest weights. A delegation carries the ledger to the governor\u2019s gate on the third consecutive day of agreement.", "keys": ["Orchard Line"], "constant": false, "book": "The Charterlands"}, {"name": "Winter seats", "content": "When the pass closes, the upland courts travel with their seals in felt-lined boxes. A court without its seat cannot ratify the spring agreement.", "keys": ["Long Frost"], "constant": false, "book": "The Charterlands"}, {"name": "Bell towers", "content": "Mist collects in the hollows. In the charter towns, bells sound twice at noon so the ferry crews can set their watches.", "keys": ["mist"], "constant": false, "book": "The Charterlands"}]);
+})();</script></body></html>

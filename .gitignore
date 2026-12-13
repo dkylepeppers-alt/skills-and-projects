@@ -34,3 +34,6 @@ projects/nevermore/checks/*-results.json
 
 # Immutable nativity workshop release packages (verified by SHA256SUMS)
 !projects/nativity-barn/releases/*/nativity-workshop-*.zip
+
+# Versioned Meridian browser extension packages
+!projects/meridian/releases/*/Meridian.personal-extension.zip

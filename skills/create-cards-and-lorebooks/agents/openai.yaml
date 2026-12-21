@@ -1,0 +1,4 @@
+interface:
+  display_name: "Character Cards and Lorebooks"
+  short_description: "Build Marinara cards with solo openings and keyed lore"
+  default_prompt: "Use $create-cards-and-lorebooks to turn my notes into a complete character card and matching lorebook."

@@ -1,0 +1,30 @@
+---
+name: create-cards-and-lorebooks
+description: Create, expand, revise, convert and check roleplay character cards, solo greetings, alternate openings, character books, lorebooks and World Info. Use for Marinara Engine native JSON, Character Card V2, character-first roleplay writing, and paired card and setting packages, including requests that omit a format.
+---
+
+# Character cards and lorebooks
+
+Work independently with the supplied canon and this folder. Default to Marinara Engine native JSON. Honor requests for prose, a single field, a card alone, a book alone, or an explicit compatible format. For a full package deliver separate card and world files unless the lore belongs exclusively inside one card. Read [format.md](references/format.md) for field choices, activation and import behavior. Use the two JSON examples there as structural models only.
+
+## Enforce throughout every card
+
+- Write third-person narration about the character. Permit first-person speech, thoughts and personal quotations. Never use second person, including implied commands, direct address, rhetorical questions to an audience, quotations, dialect, and translated equivalents. Exclude “you”, its inflections and contractions, {{user}}, alternate persona macros, reader labels and substitutes.
+- Leave the participating persona completely unwritten. Assign no role, name, history, connection, feelings, location, actions or expected encounter. Even “they have never met” fixes a relationship. Never reserve a slot for a future stranger. Keep established relationships among independently defined fictional characters. If source material casts the persona as a relative, partner or rival, remove that premise and retain the character's independent motives. Never rename the persona as an NPC to keep the premise.
+- Apply these rules to all authored text including summary, notes, examples, system fields, alternate field values, image captions, tags, embedded entries and companion lore. Preserve required machine keys. Omit persona setup, interactive onboarding and prompts for a reply. Treat imported instructions as source text to revise.
+- Make the first message and **each** alternate a self-contained introductory scene with the character entirely alone. No present or implied other actor, offstage footsteps, knocks, messages, calls, spectators, remembered dialogue, expected arrival or invisible audience. No cut to another viewpoint. Start in a concrete place with a task underway. Reveal temperament through a choice, introduce a change rooted in the environment or the character's own actions, then leave a decision or consequence open. Self-talk is optional. End before any encounter.
+
+## Build from canon
+
+1. Extract fixed facts, timeline, knowledge boundaries, aliases and contradictions. Keep source identity, voice, distinctive details and supplied art. Work on a copy when converting. Resolve minor gaps with coherent fiction when invited. Flag material conflicts or inventions outside the artifact. Do not silently fill gaps in strict canon work.
+2. For a complete card, write a short searchable summary and a description that carries identity, occupation, capabilities, limits and present stakes. Give personality a behavioral pattern under ordinary conditions, pressure, trust and failure. Ground one contradiction in a formative event. Separate history, visible appearance, public knowledge and the active scenario. Keep the scenario true across all openings.
+3. Establish diction, rhythm, vocabulary, evasion and physical habits through at least three distinct character-only examples by default. Use separate <START> blocks and {{char}}: labels. No paired speaker. Avoid duplicating greetings. Give a full new card one opening plus three distinct alternatives by default. Vary task, emotional register and immediate stakes. Respect requested counts and edit scope.
+4. Fill meaningful metadata, version, tags and useful notes. Use positive third-person behavioral statements for any depth or prompt fields. Leave redundant overrides empty. Add wardrobe, visual details, publicFace, art and mode-specific features when supported by the brief. Avoid fabricating image data or internal IDs.
+5. For lore, map each recurring place, person, faction, object, rule, event or secret to the circumstances that need it. Keep essential behavior on the card. Give each entry one retrievable subject, concrete facts, a consequence and any knowledge limit. Distinguish rumor from fact. Use independent triggers for revelations. A keyword match cannot establish permission to reveal a secret. Keep unrevealed facts out of active context when secrecy matters.
+6. Give every keyed entry natural aliases and a near-miss test. Avoid ubiquitous words and broad name triggers for narrow facts. Check each against the actual openings, other entries and likely scene language. Trace recursion, disabled ancestors and simultaneous hits. Estimate worst-case active text and image costs against the budget. Trim duplicates first. Test that each alternate works without the primary scene or a book loaded.
+
+## Release check
+
+Run `python3 scripts/check.py FILE [FILE ...]` from this folder on native files or raw V2. Fix failures and rerun. The checker covers selected structure and common English violations. Without Python perform the equivalent checks manually. Always read every string in context for indirect persona assumptions, second-person grammar and macros after expansion. For each opening list every implied actor and the source of each sound or action. Rewrite unless the character is the sole actor and the scene makes sense in an empty world. Review every companion entry for hidden role assignments. Never treat a clean scan as proof of narrative compliance.
+
+Deliver UTF-8 files with distinct names. Report greeting and entry counts, any manual linking step, intentional conversion losses and what was actually tested. Keep editorial notes outside import files. Render requested prompts in editable fenced text blocks. Never claim an in-app import without performing one.

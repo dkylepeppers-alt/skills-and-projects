@@ -41,10 +41,11 @@ def main():
                 f'Missing LFS content: {path.relative_to(ROOT)}. Run git lfs pull.')
         json.loads(path.read_text(encoding='utf-8'))
         count += 1
-    for name in ['marinara-engine-authoring', 'marinara-world-maps', 'wood-stereotomy']:
+    for name in ['create-cards-and-lorebooks', 'marinara-engine-authoring', 'marinara-world-maps', 'wood-stereotomy']:
         skill = (ROOT / 'skills' / name / 'SKILL.md').read_text(encoding='utf-8')
         require(skill.startswith('---\n') and f'name: {name}' in skill,
                 f'Missing skill frontmatter: {name}')
+    subprocess.run([sys.executable, '-B', 'skills/create-cards-and-lorebooks/scripts/test_check.py'], cwd=ROOT, check=True)
     subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'skills/wood-stereotomy/tests'], cwd=ROOT, check=True)
     verify_checksums(RELEASE)
     pack_path = RELEASE / 'Nevermore-Woodlands-Crypts-v2.world-map.json'
@@ -80,7 +81,7 @@ def main():
     subprocess.run(['node', 'skills/marinara-engine-authoring/scripts/lint-extension.mjs',
                     str(meridian / 'build/manifest.json')], cwd=ROOT, check=True)
     verify_checksums(meridian / 'releases/v1.1.0')
-    print(f'PASS: {count} JSON files; three skills; wood-stereotomy geometry tests; release checksums; 79 locations; 82 images; extension tools; life sim cheats; intoxication agent; character voice agent; gallery illustrator; command-x; Meridian.')
+    print(f'PASS: {count} JSON files; four skills; wood-stereotomy geometry tests; release checksums; 79 locations; 82 images; extension tools; life sim cheats; intoxication agent; character voice agent; gallery illustrator; command-x; Meridian.')
     print('Scope: local structural and integrity checks. No live app import or upstream source check in this command.')
 
 

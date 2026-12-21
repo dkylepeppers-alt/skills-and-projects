@@ -5,6 +5,7 @@ Intended GitHub home: `dkylepeppers-alt/skills-and-projects` (private).
 
 | Directory | Purpose |
 | --- | --- |
+| [Character Cards and Lorebooks](skills/create-cards-and-lorebooks/SKILL.md) | Standalone Marinara character cards, solo openings, lorebook examples and offline checks |
 | `skills/marinara-engine-authoring/` | Complete Marinara Engine authoring skill, references, scripts, and templates |
 | `skills/marinara-world-maps/` | Complete hierarchical world map skill, tools, templates, and regression tests |
 | `skills/wood-stereotomy/` | Wood stereotomy, joinery and shop-jig drafting skill: build123d modeling helpers, saw-setting, layout and jig math, machine profile, templates, examples, and tests |

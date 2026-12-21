@@ -1,0 +1,64 @@
+{
+  "type": "marinara_lorebook",
+  "version": 1,
+  "exportedAt": "2026-12-20T00:00:00.000Z",
+  "data": {
+    "lorebook": {
+      "name": "Fen Canal",
+      "description": "Canal structures and operating constraints.",
+      "category": "world",
+      "scanDepth": 2,
+      "tokenBudget": 1024,
+      "entryLimit": 100,
+      "recursiveScanning": false,
+      "maxRecursionDepth": 2,
+      "excludeFromVectorization": true,
+      "isGlobal": false,
+      "enabled": true,
+      "scope": {"mode": "all", "chatIds": []},
+      "characterIds": [],
+      "personaIds": [],
+      "tags": ["canal"]
+    },
+    "folders": [
+      {"id": "works", "name": "Waterworks", "parentFolderId": null, "enabled": true, "order": 0}
+    ],
+    "entries": [
+      {
+        "name": "East Weir",
+        "description": "Physical layout and flood access.",
+        "content": "The East Weir carries a timber gate between brick piers. The lower steps flood first. The workshop stays accessible by the upper grating.",
+        "keys": ["East Weir", "eastern sluice"],
+        "secondaryKeys": [],
+        "selective": false,
+        "enabled": true,
+        "constant": false,
+        "matchWholeWords": true,
+        "caseSensitive": false,
+        "useRegex": false,
+        "position": 0,
+        "order": 50,
+        "folderId": "works",
+        "preventRecursion": true
+      },
+      {
+        "name": "East Weir lifting gear",
+        "description": "Mechanical cause of metallic debris.",
+        "content": "The East Weir spindle rides in a split bronze bush. A skewed frame puts the load on one edge, shaving off curls of bronze even after a fresh bush is fitted.",
+        "keys": ["East Weir", "eastern sluice"],
+        "secondaryKeys": ["spindle", "bronze bush", "lifting gear"],
+        "selective": true,
+        "selectiveLogic": "and",
+        "enabled": true,
+        "constant": false,
+        "matchWholeWords": true,
+        "caseSensitive": false,
+        "useRegex": false,
+        "position": 0,
+        "order": 100,
+        "folderId": "works",
+        "preventRecursion": true
+      }
+    ]
+  }
+}

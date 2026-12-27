@@ -5,7 +5,8 @@
 - The persona's avatar now goes with the picture's references, like the characters' avatars (up to four in all).
 - When every seat's card states an age of 18 or over, the picture shows exactly what each player still wears, without
   the blanket or the nudity terms in the negative prompt. A missing or unreadable age, or a word in the card that points
-  under 18, keeps 1.0.0's covered picture. Characters whose card gives an age under 18 still can't be seated.
+  under 18, keeps 1.0.0's covered picture. Only the age field or an "Age: N" line proves an age; every age in the
+  card must be 18 or over. Characters whose card gives an age under 18 still can't be seated.
 - Built against Engine staging `c90ec3280c`.
 
 ## 1.0.0 — 2026-12-27

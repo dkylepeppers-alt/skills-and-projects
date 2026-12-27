@@ -122,7 +122,7 @@ export function picturePrompt(
         ? seat.wearing.length
           ? `wearing only ${list(seat.wearing)}`
           : "wearing nothing at all"
-        : coversBody(seat.wearing)
+        : coversBody(seat.wearing) && !seat.wearing.some((item) => REVEALING.test(item))
           ? `wearing ${list(seat.wearing)}`
           : "wrapped from the shoulders down in a large thick blanket";
     const appearance = looks.get(seat.seatId);
@@ -156,9 +156,52 @@ export function picturePrompt(
  * The age a card states, or null. A labelled age ("Age: 27") wins over one in the prose ("a 27-year-old"), which may be
  * about someone else.
  */
-/** Words in a card that point to someone under 18. Any of them keeps that player's picture covered. */
-export const MINOR_HINT =
-  /\b(child|children|kid|kids|teen|teens|teenager|teenaged|adolescent|minor|underage|juvenile|preteen|loli|shota|schoolgirl|schoolboy|high[\s-]?school(?:er)?|middle[\s-]?school(?:er)?|elementary school|grade[\s-]?schooler|freshman in high school|\d{1,2}(?:th|st|nd|rd) grader)\b/i;
+const UNDER_18_WORDS =
+  "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen";
+
+/** Words in a card that point to someone under 18. Any of them keeps every picture of that table covered. */
+export const MINOR_HINT = new RegExp(
+  String.raw`\b(?:child\w*|kids?|kiddo\w*|(?:pre-?)?teen\w*|tween\w*|adolescen\w*|minors?|under-?age\w*|juvenile\w*|` +
+    String.raw`loli\w*|shota\w*|school-?(?:girl|boy|kid|child)\w*|(?:high|middle|junior|elementary|grade|primary|` +
+    String.raw`secondary)[\s-]?school\w*|\d{1,2}(?:st|nd|rd|th)[\s-]?grade\w*|(?:freshman|sophomore|junior|senior) (?:in|at|of) ` +
+    String.raw`(?:high|middle) school|(?:little|young|younger) (?:girl|boy|sister|brother)s?|` +
+    String.raw`(?:${UNDER_18_WORDS})[\s-]*(?:years?[\s-]*old|y\/?o)|aged (?:${UNDER_18_WORDS})|` +
+    String.raw`age\W{0,4}[:=]\W{0,4}(?:${UNDER_18_WORDS}))\b`,
+  "i",
+);
+
+/** Every number the text gives as an age, labelled ("Age: 27") or in prose ("a 27-year-old", "aged 27"). */
+export function agesIn(text: string): number[] {
+  const patterns = [
+    /\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4})\b/gi,
+    /\b(\d{1,4})[\s-]*(?:years?[\s-]*old|y\/?o\b)/gi,
+    /\baged (\d{1,4})\b/gi,
+  ];
+  return patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => Number(match[1])));
+}
+
+/**
+ * Whether a card may be drawn without the clothing guard. Fails closed: the proof has to be the card's age field or an
+ * "Age: N" line, every such age has to be 18 or over, no age anywhere in the card may be under 18 (a prose age can be
+ * someone else's, so it never proves adulthood but can still rule it out), and no word may point younger.
+ */
+export function provenAdult(ageField: unknown, cardText: string): boolean {
+  const field = ageField === undefined || ageField === null ? "" : String(ageField).trim();
+  const proof: number[] = [];
+  if (field) {
+    const parsed = /^(\d{1,3})(?:\s*(?:years?(?:\s*old)?|y\/?o))?$/i.exec(field);
+    if (!parsed) return false;
+    proof.push(Number(parsed[1]));
+  }
+  proof.push(...[...cardText.matchAll(/\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4})\b/gi)].map((match) => Number(match[1])));
+  if (!proof.length || proof.some((age) => age < 18)) return false;
+  if (agesIn(cardText).some((age) => age < 18)) return false;
+  return !MINOR_HINT.test(`${field}\n${cardText}`);
+}
+
+/** Wear that may show more than ordinary clothes. In a guarded picture any of it means the blanket. */
+const REVEALING =
+  /\b(?:sheer|transparent|see-?through|fishnet\w*|mesh|open|unbuttoned|unzipped|crotchless|cut-?outs?|backless|lingerie|negligee|nightie|bikini|thong|g-?string|bra|bralette|panties|underwear|boxers|briefs|lace|lacy|pasties|towel|harness)\b/i;
 
 export function statedAge(text: string): number | null {
   const labelled = /\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4})\b/i.exec(text);

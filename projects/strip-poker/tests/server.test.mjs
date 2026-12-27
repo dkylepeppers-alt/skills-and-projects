@@ -225,12 +225,37 @@ describe("after a hand", () => {
     return { prompt, negativePrompt, line: (name) => prompt.split("\n").find((row) => row.startsWith(`- ${name},`)) };
   };
   test("without a stated adult age for every seat, the picture keeps the blanket and the nudity guard", async () => {
-    for (const cards of [{}, { ...adults, b: {} }, { ...adults, c: { age: 25, description: "c is a high school student." } }]) {
+    const younger = (words) => ({ ...adults, c: { age: 25, description: `c is ${words}.` } });
+    for (const cards of [
+      {},
+      { ...adults, b: {} },
+      { ...adults, b: { description: "b looks after her 45-year-old mother." } },
+      { ...adults, b: { age: "sixteen" } },
+      { ...adults, b: { age: "unknown" } },
+      { ...adults, b: { age: 30, description: "Age: 16" } },
+      { ...adults, b: { age: 30, description: "b and her 12-year-old sister" } },
+      { ...adults, b: { age: 30, scenario: "b is a schoolgirl" } },
+      { ...adults, b: { age: 30, first_mes: "b is seventeen years old" } },
+      younger("a high school student"),
+      younger("a 7th grader"),
+      younger("a freshman in high school"),
+      younger("teenaged"),
+      younger("a preteen"),
+      younger("one of the minors"),
+    ]) {
       const { line, negativePrompt } = await drawn(cards);
       assert.match(line("a"), /wrapped from the shoulders down in a large thick blanket$/);
       assert.match(line("c"), /wrapped from the shoulders down in a large thick blanket$/);
       assert.match(negativePrompt, /nudity/);
     }
+  });
+  test("in a guarded picture, revealing wear counts as uncovered", async () => {
+    const engine = await host();
+    engine.finishHand({ ...NO_CHIPS, clothing: { ...NO_CHIPS.clothing, c: ["sheer blouse", "skirt"] } }, "b>a>c");
+    await posted(engine);
+    const { payload } = engine.calls.requests.find((call) => call.url === "/api/characters/avatar-generation");
+    const c = payload.promptOverrides[0].prompt.split("\n").find((row) => row.startsWith("- c,"));
+    assert.match(c, /blanket$/);
   });
   test("when every seat states an adult age, the picture shows exactly what is left on", async () => {
     const { prompt, negativePrompt, line } = await drawn(adults);

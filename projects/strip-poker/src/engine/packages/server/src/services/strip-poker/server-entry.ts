@@ -15,7 +15,7 @@ import {
   reactionMessages,
   readReactions,
   statedAge,
-  MINOR_HINT,
+  provenAdult,
   type Player,
   type StyleProfile,
 } from "./outcome.js";
@@ -149,6 +149,13 @@ function base64Of(bytes: Uint8Array): string {
 /** The human's seat, as the Engine names it. */
 const humanSeatOf = (chat: ChatRecord) => chat.personaId || "human";
 
+/** Every string in a card, however deep (name, description, scenario, first message, tags, extensions…). */
+function textsIn(value: unknown, depth = 0): string[] {
+  if (typeof value === "string") return [value];
+  if (depth > 8 || !value || typeof value !== "object") return [];
+  return Object.values(value as Record<string, unknown>).flatMap((item) => textsIn(item, depth + 1));
+}
+
 function playerOf(row: CardRow): Player & { minor: boolean; adult: boolean } {
   const card = record(row.data);
   const extensions = record(card.extensions);
@@ -163,8 +170,8 @@ function playerOf(row: CardRow): Player & { minor: boolean; adult: boolean } {
     looks: (appearance || text(card.description)).replace(/\s+/g, " ").slice(0, 350),
     avatarPath: row.avatarPath ?? null,
     minor: age !== null && age < ADULT_AGE,
-    // Fails closed: only a stated age of 18 or over, with nothing in the card pointing younger, counts as adult.
-    adult: age !== null && age >= ADULT_AGE && !MINOR_HINT.test(about.join("\n")),
+    // For the picture only, and failing closed: see provenAdult. It reads every text in the card, not just `about`.
+    adult: provenAdult(extensions.age ?? card.age, [row.id, ...textsIn(card)].join("\n")),
   };
 }
 

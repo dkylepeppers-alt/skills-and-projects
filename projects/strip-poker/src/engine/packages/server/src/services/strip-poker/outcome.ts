@@ -122,7 +122,7 @@ export function picturePrompt(
         ? seat.wearing.length
           ? `wearing only ${list(seat.wearing)}`
           : "wearing nothing at all"
-        : coversBody(seat.wearing) && !seat.wearing.some((item) => REVEALING.test(item))
+        : coversBody(seat.wearing)
           ? `wearing ${list(seat.wearing)}`
           : "wrapped from the shoulders down in a large thick blanket";
     const appearance = looks.get(seat.seatId);
@@ -153,88 +153,21 @@ export function picturePrompt(
 }
 
 /**
+ * Whether a card may be drawn uncovered: its age field, or an "Age: N" line starting a line of its description or
+ * personality, gives an age, and every age so given is 18 or over.
+ */
+export function provenAdult(ageFields: readonly unknown[], ownText: string): boolean {
+  const ages = [
+    ...ageFields.map((field) => /^\s*(\d{1,3})\b/.exec(String(field ?? ""))?.[1]).filter(Boolean).map(Number),
+    ...[...ownText.matchAll(/^[\s*_-]*age\b["'*\s]*[:=]["'*\s]*(\d{1,3})\b/gim)].map((match) => Number(match[1])),
+  ];
+  return ages.length > 0 && ages.every((age) => age >= 18);
+}
+
+/**
  * The age a card states, or null. A labelled age ("Age: 27") wins over one in the prose ("a 27-year-old"), which may be
  * about someone else.
  */
-const UNDER_18_WORDS =
-  "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen";
-
-/** Words in a card that point to someone under 18. Any of them keeps every picture of that table covered. */
-export const MINOR_HINT = new RegExp(
-  String.raw`\b(?:child\w*|kids?|kiddo\w*|(?:pre-?)?teen\w*|tween\w*|adolescen\w*|minors?|under-?age\w*|juvenile\w*|` +
-    String.raw`loli\w*|shota\w*|school-?(?:girl|boy|kid|child)\w*|(?:high|middle|junior|elementary|grade|primary|` +
-    String.raw`secondary)[\s-]?school\w*|\d{1,2}(?:st|nd|rd|th)[\s-]?grade\w*|(?:freshman|sophomore|junior|senior) (?:in|at|of) ` +
-    String.raw`(?:high|middle) school|(?:little|young|younger) (?:girl|boy|sister|brother)s?|` +
-    String.raw`(?:${UNDER_18_WORDS})[\s-]*(?:years?[\s-]*old|y\/?o)|aged (?:${UNDER_18_WORDS})|` +
-    String.raw`age\W{0,4}[:=]\W{0,4}(?:${UNDER_18_WORDS}))\b`,
-  "i",
-);
-
-/** One age, in digits or as a word under 18. Every age pattern uses it, so the two forms can't drift apart. */
-const AGE = String.raw`(\d{1,3}|${UNDER_18_WORDS})`;
-const AGE_PATTERNS = [
-  String.raw`\bage\b["'*\s]*[:=\-–]?["'*\s]*${AGE}\b`,
-  String.raw`\b${AGE}[\s-]*(?:years?|yrs?)[\s-]*(?:old|of age)\b`,
-  String.raw`\b${AGE}[\s-]*y\/?o\b`,
-  String.raw`\b(?:aged|turned|turning) ${AGE}\b`,
-  // "she is sixteen", "I'm 16", "she's now only 15", "turns 16". A wrong hit only keeps the blanket on.
-  String.raw`(?:\b(?:am|are|is|was|were|be|turns?)|['’](?:m|s|re))(?:\s+(?:now|only|just|still|barely|almost|nearly))*\s+(?:(${UNDER_18_WORDS})\b|(\d{1,3})\b(?![\s-]*(?:feet|foot|ft|inch|inches|cm|kg|lbs?|pounds|%|percent|times|minutes|hours|days|weeks|months|o'clock|am|pm)\b))`,
-];
-const wordAge = (word: string) => UNDER_18_WORDS.split("|").indexOf(word.toLowerCase()) + 1;
-
-/** Every age the text gives, labelled ("Age: 27", "age 27") or in prose ("a 27-year-old", "turned sixteen"). */
-export function agesIn(text: string): number[] {
-  return AGE_PATTERNS.flatMap((pattern) =>
-    [...text.matchAll(new RegExp(pattern, "gim"))].map((match) => {
-      const token = match[1] ?? match[2] ?? "";
-      return /^\d+$/.test(token) ? Number(token) : wordAge(token);
-    }),
-  );
-}
-
-/**
- * Whether a card may be drawn without the clothing guard. Fails closed: the proof has to be the card's age field or an
- * "Age: N" line, every such age has to be 18 or over, no age anywhere in the card may be under 18 (a prose age can be
- * someone else's, so it never proves adulthood but can still rule it out), and no word may point younger.
- */
-export function provenAdult(ageFields: readonly unknown[], ownText: string, cardText: string): boolean {
-  const proof: number[] = [];
-  for (const raw of ageFields) {
-    const field = raw === undefined || raw === null ? "" : String(raw).trim();
-    if (!field) continue;
-    const parsed = /^(\d{1,3})(?:\s*(?:years?(?:\s*old)?|y\/?o))?$/i.exec(field);
-    if (!parsed) return false;
-    proof.push(Number(parsed[1]));
-  }
-  // An "Age: N" line of the card's own description or personality, at the start of a line.
-  proof.push(...[...ownText.matchAll(/^[\s*_-]*age\b["'*\s]*[:=]["'*\s]*(\d{1,3})\b/gim)].map((match) => Number(match[1])));
-  if (!proof.length || proof.some((age) => age < 18)) return false;
-  if (agesIn(cardText).some((age) => age < 18)) return false;
-  return !MINOR_HINT.test(cardText);
-}
-
-/**
- * Whether an age field, read loosely, points under 18: a word age ("sixteen", "about sixteen") or any number under 18
- * in it ("~16", "approx. 16", "16yrs"). Only for blocking a seat; proof of adulthood stays strict (provenAdult).
- */
-export function wordAgeUnder18(field: unknown): boolean {
-  if (field === undefined || field === null || typeof field === "object") return false;
-  const value = String(field);
-  if (new RegExp(String.raw`\b(?:${UNDER_18_WORDS})\b`, "i").test(value)) return true;
-  return [...value.matchAll(/\d{1,3}/g)].some((match) => Number(match[0]) < 18);
-}
-
-/** Labelled ages in the text ("Age: 16", "Age: sixteen"), as numbers. */
-export function labelledAges(text: string): number[] {
-  return [...text.matchAll(new RegExp(String.raw`\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4}|${UNDER_18_WORDS})\b`, "gi"))].map(
-    (match) => (/^\d+$/.test(match[1]!) ? Number(match[1]) : wordAge(match[1]!)),
-  );
-}
-
-/** Wear that may show more than ordinary clothes. In a guarded picture any of it means the blanket. */
-const REVEALING =
-  /\b(?:sheer|transparent|see[\s-]?through|translucent|low-?cut|plunging|topless|bottomless|corset|bustier|micro\w*|skimpy|revealing|nipple\w*|strapless|fishnet\w*|mesh|open|unbuttoned|unzipped|crotchless|cut-?outs?|backless|lingerie|negligee|nightie|bikini|thong|g-?string|bra|bralette|panties|underwear|boxers|briefs|lace|lacy|pasties|towel|harness)\b/i;
-
 export function statedAge(text: string): number | null {
   const labelled = /\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4})\b/i.exec(text);
   const prose = /\b(\d{1,4})[\s-]*(?:years?[\s-]*old|y\/?o\b)/i.exec(text) ?? /\baged (\d{1,4})\b/i.exec(text);

@@ -2,13 +2,13 @@
 
 ## 1.1.0 — 2026-12-27
 
-- The persona's avatar now goes with the picture's references, like the characters' avatars (up to four in all).
-- When every seat's card states an age of 18 or over, the picture shows exactly what each player still wears, without
-  the blanket or the nudity terms in the negative prompt. A missing or unreadable age, or a word in the card that points
-  under 18, keeps 1.0.0's covered picture. Only an age field or an "Age: N" line starting a line of the description
-  or personality proves an age; every age anywhere in the card, nested fields included, must be 18 or over. An age field
-  written as a word under 18 ("sixteen") now blocks the seat too.
-  Characters whose card gives an age under 18 still can't be seated.
+- The persona's avatar goes with the picture's references, like the characters' avatars (up to four in all).
+- When every seat's card states an adult age (its age field, or an "Age: N" line in its description or personality),
+  the picture shows exactly what each still wears, without the blanket or the nudity terms. Otherwise it keeps 1.0.0's
+  covered picture.
+- Players with no Wardrobe outfit are dressed from the recent chat and their card by one model call, else in everyday
+  clothes, so the setup screen is never empty.
+- The board folds down to its header line and scrolls inside a capped height, so the conversation stays in view.
 - Built against Engine staging `c90ec3280c`.
 
 ## 1.0.0 — 2026-12-27

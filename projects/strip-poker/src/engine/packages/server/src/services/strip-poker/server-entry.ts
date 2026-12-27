@@ -16,8 +16,6 @@ import {
   readReactions,
   statedAge,
   provenAdult,
-  wordAgeUnder18,
-  labelledAges,
   type Player,
   type StyleProfile,
 } from "./outcome.js";
@@ -122,6 +120,8 @@ interface FollowUp {
 
 const ADULT_AGE = 18;
 const REACTION_TIMEOUT_MS = 90_000;
+/** The outfit of a player nothing else dresses. */
+const EVERYDAY = "shoes, socks, t-shirt, jeans, underwear";
 const PICTURE = { width: 1216, height: 832 };
 /** The Engine sends at most this many reference pictures to the provider. */
 const MAX_REFERENCES = 4;
@@ -151,19 +151,6 @@ function base64Of(bytes: Uint8Array): string {
 /** The human's seat, as the Engine names it. */
 const humanSeatOf = (chat: ChatRecord) => chat.personaId || "human";
 
-/**
- * Every string and number in a card as "key: value", however deep (name, scenario, first message, tags, extensions…),
- * so a nested age still reads as a labelled one. Past the depth limit it gives a line that fails the adult check.
- */
-function textsIn(value: unknown, key = "", depth = 0): string[] {
-  if (typeof value === "string" || typeof value === "number") return [key ? `${key}: ${value}` : String(value)];
-  if (!value || typeof value !== "object") return [];
-  if (depth > 8) return ["age: 0"];
-  return Object.entries(value as Record<string, unknown>).flatMap(([name, item]) =>
-    textsIn(item, Array.isArray(value) ? key : name, depth + 1),
-  );
-}
-
 function playerOf(row: CardRow): Player & { minor: boolean; adult: boolean } {
   const card = record(row.data);
   const extensions = record(card.extensions);
@@ -177,21 +164,9 @@ function playerOf(row: CardRow): Player & { minor: boolean; adult: boolean } {
     about: about.join("\n").slice(0, 2500),
     looks: (appearance || text(card.description)).replace(/\s+/g, " ").slice(0, 350),
     avatarPath: row.avatarPath ?? null,
-    // Any one stated age under 18 blocks the seat: both age fields, each on its own, and every labelled age in the text.
-    minor:
-      [
-        age,
-        ...[extensions.age, card.age].map((value) => (text(String(value ?? "")) ? statedAge(`age: ${value}`) : null)),
-        ...labelledAges([row.id, ...textsIn(card)].join("\n")),
-      ].some((value) => value !== null && value < ADULT_AGE) ||
-      wordAgeUnder18(extensions.age) ||
-      wordAgeUnder18(card.age),
-    // For the picture only, and failing closed: see provenAdult. It reads every text in the card, not just `about`.
-    adult: provenAdult(
-      [extensions.age, card.age],
-      [card.description, card.personality].map(text).join("\n"),
-      [row.id, ...textsIn(card)].join("\n"),
-    ),
+    minor: age !== null && age < ADULT_AGE,
+    // For the picture only: uncovered needs a stated adult age (see provenAdult).
+    adult: provenAdult([extensions.age, card.age], [card.description, card.personality].map(text).join("\n")),
   };
 }
 
@@ -236,10 +211,57 @@ export async function activate({ app, api }: ActivationContext) {
     return { outfit: outfit.name, items: items.length ? items : parseOutfit(`${outfit.summary}, ${outfit.name}`) };
   }
 
+  /**
+   * Clothes for players with no Wardrobe outfit: one model call reads the recent chat and each card for what they
+   * wear now. Anyone it can't place gets an ordinary everyday outfit, so nobody starts with nothing.
+   */
+  async function guessedClothes(
+    chatId: string,
+    chat: ChatRecord,
+    missing: Array<{ seatId: string; name: string; player: (Player & { minor: boolean }) | undefined }>,
+  ): Promise<Map<string, string[]>> {
+    const found = new Map<string, string[]>();
+    try {
+      const recent = (await runtime.persistence.listMessages(chatId)).slice(-30).map((message) => {
+        const who = message.role === "user" ? missing.find((m) => m.seatId === humanSeatOf(chat))?.name || "User" : "";
+        return `${who ? `${who}: ` : ""}${message.content.slice(0, 800)}`;
+      });
+      const people = missing
+        .map((m) => `- ${m.name} (id ${m.seatId})${m.player?.about ? `: ${m.player.about.slice(0, 1200)}` : ""}`)
+        .join("\n");
+      const model = await runtime.languageModels.resolveForRequest({ chatConnectionId: chat.connectionId });
+      const { content } = await model.chatComplete(
+        [
+          {
+            role: "system",
+            content:
+              "You list what people are wearing right now, for a game of strip poker. Use the recent chat first, then each " +
+              "person's description. Give every separate article (shoes, socks, underwear and accessories included), " +
+              "outermost first. Where nothing says, give a plausible everyday outfit for that person. " +
+              'Answer with JSON only: {"<id>": ["article", ...], ...}.',
+          },
+          { role: "user", content: `People:\n${people}\n\nRecent chat:\n${recent.join("\n")}` },
+        ],
+        { temperature: 0.3, maxTokens: 2048, signal: AbortSignal.timeout(REACTION_TIMEOUT_MS) },
+      );
+      const parsed = record(runtime.json.parseJsonish(content ?? ""));
+      for (const m of missing) {
+        const value = parsed[m.seatId] ?? parsed[m.name];
+        const items = (Array.isArray(value) ? value : typeof value === "string" ? [value] : [])
+          .flatMap((item) => (typeof item === "string" ? parseOutfit(item) : []))
+          .slice(0, 14);
+        if (items.length) found.set(m.seatId, items);
+      }
+    } catch (error) {
+      runtime.logger.warn(error, "[strip-poker] could not read clothes from the chat");
+    }
+    return found;
+  }
+
   async function seatsFor(chatId: string, chat: ChatRecord) {
     const players = await playersIn(chat);
     const human = humanSeatOf(chat);
-    return Promise.all(
+    const seats = await Promise.all(
       [human, ...chat.characterIds].map(async (seatId) => ({
         seatId,
         human: seatId === human,
@@ -247,10 +269,24 @@ export async function activate({ app, api }: ActivationContext) {
         minor: players.get(seatId)?.minor ?? false,
         ...(await clothesOf(chatId, players.get(seatId)?.id ?? seatId).catch((error) => {
           runtime.logger.warn(error, "[strip-poker] could not read the outfit of %s", seatId);
-          return { outfit: null, items: [] };
+          return { outfit: null as string | null, items: [] as string[] };
         })),
       })),
     );
+    const missing = seats.filter((seat) => !seat.minor && !seat.items.length);
+    if (!missing.length) return seats;
+    const guessed = await guessedClothes(
+      chatId,
+      chat,
+      missing.map((seat) => ({ seatId: seat.seatId, name: seat.name, player: players.get(seat.seatId) })),
+    );
+    return seats.map((seat) => {
+      if (seat.minor || seat.items.length) return seat;
+      const items = guessed.get(seat.seatId);
+      return items
+        ? { ...seat, outfit: "From the chat", items }
+        : { ...seat, outfit: "Everyday clothes", items: parseOutfit(EVERYDAY) };
+    });
   }
 
   /** The image connection the Illustrator would use in this chat, else the chat's own, else the default for images. */

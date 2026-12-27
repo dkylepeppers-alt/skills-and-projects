@@ -12,3 +12,5 @@
 *.jpeg filter=lfs diff=lfs merge=lfs -text
 projects/nevermore/source/original.world-map.json filter=lfs diff=lfs merge=lfs -text
 projects/**/releases/**/*.world-map.json filter=lfs diff=lfs merge=lfs -text
+# The installer checks these files byte for byte
+projects/strip-poker/releases/** -text

@@ -1,0 +1,31 @@
+{
+  "id": "strip-poker",
+  "name": "Strip Poker",
+  "version": "1.0.0",
+  "author": "dkylepeppers-alt",
+  "description": "Play Texas Hold'em with Conversation characters, with clothing as a stake. Install to use /strippoker manually in any Conversation chat. Add under Chat Settings → Agents → Commands only to let characters initiate it.",
+  "agent": {
+    "description": "Play Texas Hold'em with Conversation characters, with clothing as a stake. Install to use /strippoker manually in any Conversation chat. Add under Chat Settings → Agents → Commands only to let characters initiate it."
+  },
+  "maxEngineExclusive": "4.0.0",
+  "kind": ["agent", "turn-game"],
+  "modes": ["conversation"],
+  "permissions": ["agent-runtime", "chat-read", "chat-write", "routes", "storage", "ui"],
+  "serverImport": "packages/server/src/services/strip-poker/server-entry.ts",
+  "serverEntry": true,
+  "engineImport": "packages/shared/src/features/turn-games/strip-poker/engine.ts",
+  "engineExport": "pokerEngine",
+  "clientName": "StripPoker",
+  "command": "/strippoker",
+  "aliases": ["strip poker", "strip hold'em", "strip texas hold'em"],
+  "playerLabel": "Table game",
+  "commandType": "strip-poker",
+  "ownedSourcePaths": [
+    "packages/shared/src/features/turn-games/strip-poker",
+    "packages/server/src/services/strip-poker",
+    "packages/client/src/components/chat/StripPokerBoard.tsx",
+    "packages/client/src/components/chat/StripPokerSetup.tsx",
+    "packages/client/src/hooks/use-strip-poker.ts",
+    "packages/client/src/stores/strip-poker-game.store.ts"
+  ]
+}

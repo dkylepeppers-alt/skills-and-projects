@@ -1,0 +1,11 @@
+# Changelog
+
+## 1.0.0 — 2026-12-27
+
+First release, from Poker 1.0.10 (Marinara-Agents `e54e4ac4`), built against Engine staging `1739d86442`.
+
+- Clothing covers bets once chips run short. Three ways to play: Poker's stack, a short stack, or no chips at all.
+- Starting clothes come from each player's active Wardrobe outfit and can be changed in the setup screen.
+- After each hand the outcome goes into the chat, the characters react, and a picture of the table is added.
+- Fixes a fault that Poker 1.0.10 has: when the big blind has less than the small blind put up, the small blind can
+  neither check nor call.

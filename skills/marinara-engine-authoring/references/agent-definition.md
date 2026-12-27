@@ -1,6 +1,6 @@
 # `agents.json` and `manifest.json` field reference
 
-Package fields below distinguish the Engine v2.5.2 loader from companion-catalog conventions. Source pins: Engine [`fc0333c`](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/capability-package.schema.ts), Agents [`ffde8ea`](https://github.com/Pasta-Devs/Marinara-Agents/blob/ffde8ea4035868c064eb3b2ffd675f1f807c57ed/scripts/validate-catalog.mjs). Recheck these contracts when targeting another release.
+Package fields below distinguish the Engine v2.5.4 loader from companion-catalog conventions. Source pins: Engine [`1d64edd`](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/shared/src/schemas/capability-package.schema.ts), Agents [`30e9d7a`](https://github.com/Pasta-Devs/Marinara-Agents/blob/30e9d7a1874e0ab84252a88e195f75569808347d/scripts/validate-catalog.mjs). Recheck these contracts when targeting another release.
 
 ## Choose the import format
 
@@ -12,9 +12,20 @@ Package fields below distinguish the Engine v2.5.2 loader from companion-catalog
 
 The custom import API wraps the normalized config as `{ agent, source: "file" | "folder", approvedCapabilities: [...], acknowledgePermissions: true }`. The UI presents requested capabilities for review; approval is not an author-supplied grant. Imports require the Agent-import policy enabled and privileged access. The server accepts only approved capabilities the config requested, strips transferred tool grants and unsafe local bindings, records provenance, and resets `connectionId`/`imagePath` to null. Do not promise imported Agents retain source credentials or function access.
 
-Custom permissions live in `settings.customCapabilities` (true-valued capability ids); they are distinct from package-manifest `permissions`. Valid ids in v2.5.2: `create_characters`, `create_lorebooks`, `edit_lorebooks`, `edit_messages`, `edit_trackers`, `change_frontend_styling`, `change_backgrounds`, `change_sprites`, `control_media`, `control_haptics`, `edit_about_me`, `trigger_image_generation`, `access_vectors`, `edit_main_prompt`, `manage_chat_characters`. Match the selected result type to its required capability; use the runtime's mapping rather than inferring permission from an Agent's name.
+Custom permissions live in `settings.customCapabilities` (true-valued capability ids); they are distinct from package-manifest `permissions`. Valid ids in v2.5.4 (unchanged since 2.5.2): `create_characters`, `create_lorebooks`, `edit_lorebooks`, `edit_messages`, `edit_trackers`, `change_frontend_styling`, `change_backgrounds`, `change_sprites`, `control_media`, `control_haptics`, `edit_about_me`, `trigger_image_generation`, `access_vectors`, `edit_main_prompt`, `manage_chat_characters`. Match the selected result type to its required capability; use the runtime's mapping rather than inferring permission from an Agent's name.
 
-Pinned import/export sources: [`agent.schema.ts`](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/schemas/agent.schema.ts), [`agents.routes.ts`](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/agents.routes.ts), [`agent-transfer.ts`](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/client/src/lib/agent-transfer.ts), and capability ids/result mapping in [`types/agent.ts`](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/types/agent.ts).
+Pinned import/export sources: [`agent.schema.ts`](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/shared/src/schemas/agent.schema.ts), [`agents.routes.ts`](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/server/src/routes/agents.routes.ts), [`agent-transfer.ts`](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/client/src/lib/agent-transfer.ts), and capability ids/result mapping in [`types/agent.ts`](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/shared/src/types/agent.ts).
+
+### Settings added in 2.5.3-2.5.4
+
+| `settings` key | Use |
+|---|---|
+| `activationPictures` (0-3), `activationClips` (0-1), `activationMediaWithin` (1-50) | let a picture-reading Decision model see the chat's newest media with `activationQuestion`; `activationMediaWithin` skips the agent when no recent message has any |
+| `contextSources`: `charactersPublicFace`, `personaPublicFace` | send Public Face instead of the card |
+| `contextSources`: `activatedLorebookEntriesAfterChat` | place activated lore after the chat history; `activatedLorebookEntries` stays true either way |
+| `trackerDataSections` | which tracker data the agent reads: any of `scene`, `world`, `characters`, `persona`, `quests`, `customFields`, `inventory`; absent means all |
+
+Activation keywords and questions now work on built-in agents too, except the Illustrator, Knowledge Retrieval, Knowledge Router and host/feature agents. A lorebook writer's new-entry order is a number (default 100) or `"growing"`. Transfers also strip local music folders (`customMusicExternalFolder`, `customMusicCharacterFolders`).
 
 ## agents.json
 
@@ -71,24 +82,25 @@ Required: `schemaVersion`, `id`, `name`, `version`, `engine`, `kind`, `entrypoin
 
 | Field | Notes |
 |---|---|
-| `schemaVersion` | Both `1` and `2` load in Engine v2.5.2. `1` is sufficient for the agent-only template; `2` additionally requires `capabilityApi` (`{ major, minor }`) and `builtAgainst` (`{ engineVersion, engineCommit }`), and forbids them when `1`. Use `2` when a contribution/permission requires an API declaration. |
+| `schemaVersion` | Both `1` and `2` load in Engine v2.5.4. `1` is sufficient for the agent-only template; `2` additionally requires `capabilityApi` (`{ major, minor }`) and `builtAgainst` (`{ engineVersion, engineCommit }`), and forbids them when `1`. Use `2` when a contribution/permission requires an API declaration. |
 | `id` | `^[a-z0-9]+(?:-[a-z0-9]+)*$`, ≤80 chars, equals the directory name |
 | `version` | semver |
 | `description` | ≤2000 chars. Builder appends the activation sentence from `catalog-package-guidance.mjs`. |
-| `engine` | Inclusive `min`, exclusive `maxExclusive`; the range decides publication lanes, while actual installation also checks Capability API and contribution contracts. Set `min` to `2.5.2` for new packages (the companion builder's `2.3.0` fallback is not a target), and `maxExclusive` to the next major you have not tested. |
-| `kind` | array from `agent`, `maps`, `conversation-calls`, `ruleset`, `turn-game`. Agent-only: `["agent"]`. |
+| `engine` | Inclusive `min`, exclusive `maxExclusive`; the range decides publication lanes, while actual installation also checks Capability API and contribution contracts. Set `min` to `2.5.4` for new packages (the companion builder's `2.3.0` fallback is not a target), and `maxExclusive` to the next major you have not tested. |
+| `kind` | array from `agent`, `maps`, `conversation-calls`, `ruleset`, `turn-game`, and `experience` (Engine schema, data-only Experiences). Agent-only: `["agent"]`. |
 | `entrypoints` | agent-only: `{ "agents": "agents.json" }`. A `server` or `client` entrypoint makes the agent-catalog builder skip the package entirely. |
 | `files` | **generated** — path/sha256/bytes per declared file |
-| `permissions` | Current companion schema accepts `agent-runtime`, `chat-read`, `chat-write`, `network`, `prompt-context`, `routes`, `storage`, `ui`. Engine v2.5.2 additionally recognizes `achievements`, `conversation-actions`, `mari-actions`, `scenes`, `tools`; using these in this catalog needs its schema/validation updated too. Check API gates before declaring them. |
+| `permissions` | Current companion schema accepts `agent-runtime`, `chat-read`, `chat-write`, `network`, `prompt-context`, `routes`, `storage`, `ui`. Engine v2.5.4 additionally recognizes `achievements`, `character-write` (schema 2, API 1.819), `conversation-actions`, `mari-actions`, `scenes`, `tools`; using these in this catalog needs its schema/validation updated too. Check API gates before declaring them. |
 | `restartRequired` | must equal `Boolean(entrypoints.server)`. `false` for agent-only. |
+| `legacyDataFolders` | optional, ≤8 relative folders (API 1.866) that `api.files.adoptLegacyFolder` may copy into the package's own data folder. Engine field; not in the companion catalog schema |
 | `localizations` | optional inline name/description overrides per locale |
 | `contributions` | slots, assets, Home tabs, Game Mode setup. Feature packages use it, and so do ruleset packages: `contributions.assets.paths` must list `ruleset.json` and every `catalogs/<id>.json`, because the ruleset builder reads it to hash and zip them. Deliberately an open object in the catalog schema — the Engine owns the contract and grows it per Capability API. Agent-only packages omit it |
 
 Cross-checks the validator runs: a `client` entrypoint requires the `ui` permission; `maps` requires `routes` plus four contribution slots; every entrypoint and contributed asset path must appear in `files`; declared hashes and sizes must match both the working tree and the ZIP.
 
-Engine v2.5.2 supports Capability API **1.816**. Schema-2 packages require the same major and a minor no higher than the running Engine's. Declare the lowest minor whose features the package really uses; schema-1 packages skip that API-version check but still face strict manifest and contribution validation. `builtAgainst` is provenance, not a substitute for compatibility: the companion builder checks its Engine version is within the declared range, and the installer separately checks the running Engine range. Catalog parsing drops entries whose newer fields cannot be parsed rather than breaking the whole catalog. Sources: pinned schema above and [`package-manager.service.ts`](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/capability-packages/package-manager.service.ts).
+Engine v2.5.4 supports Capability API **1.876**. Schema-2 packages require the same major and a minor no higher than the running Engine's. Declare the lowest minor whose features the package really uses; schema-1 packages skip that API-version check but still face strict manifest and contribution validation. `builtAgainst` is provenance, not a substitute for compatibility: the companion builder checks its Engine version is within the declared range, and the installer separately checks the running Engine range. Catalog parsing drops entries whose newer fields cannot be parsed rather than breaking the whole catalog. Sources: pinned schema above and [`package-manager.service.ts`](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/server/src/services/capability-packages/package-manager.service.ts).
 
-### Capability API additions in v2.5.2 (1.342-1.816)
+### Capability API additions since v2.5.1 (1.342-1.876)
 
 Declare the minor of the newest feature a package uses. Notable steps, from the comments above `supportedCapabilityApi` in the pinned schema:
 
@@ -102,7 +114,21 @@ Declare the minor of the newest feature a package uses. Notable steps, from the 
 | 1.380 | Package-bound per-chat agent reference lorebooks |
 | 1.384-1.391 | Global Gallery animation, gallery image saves, `openConnection`, `persistence.listChatSummaries`, `registerService(..., { hostOnly: true })`, `setMessagesHiddenFromAI`, Engine-drawn agent page header (`contributions.agentDetail.header: "engine"`), Advanced Memory scene summaries |
 | 1.814-1.815 | Language-model `cacheBreakpoint` and `cacheTtl` (`"5m"` / `"1h"`) for provider prompt caching |
-| 1.816 | `images.generate` `animation` option: one looping GIF |
+| 1.816 | `images.generate` `animation` option: one looping GIF (v2.5.2's ceiling) |
+| 1.819 | Read characters and, with `character-write`, update a card's extensions |
+| 1.820 | `chat-activity` client slot |
+| 1.821-1.829, 1.837 | Ruleset checks and sheets: duality and plot dice, natural-total criticals, special and grouped pools, zero-dice checks, bar/dot display, practice meters |
+| 1.833-1.835 | `listGameStates`, `runtime.sprites`, `prepareAudio` |
+| 1.838 | Persona records arrive as card data |
+| 1.839-1.845, 1.853 | Wardrobe reads and writes. 1.840: `cacheBreakpoint` applies only when the connection has caching on |
+| 1.849-1.850 | Lorebook management and `registerLorebookProvider` |
+| 1.852, 1.854, 1.857-1.858 | Persona Stats settings, music source, `cleanSpeechText` |
+| 1.855-1.856, 1.860, 1.862-1.864 | Ruleset combat: four-degree outcomes, action costs, numbered conditions, `defenderDc` contests, habitats, movement costs |
+| 1.861 | WebAssembly assets |
+| 1.866-1.869 | `api.files`, `api.registerRoutes` on standard Request/Response, `legacyDataFolders`, read-only `api.media` |
+| 1.870-1.876 | Rulesets: gathering, recipes and supplies; builder grant chains; `invented: false`; `combat.dying.kind: "value"` and its recovery options |
+
+Engine 2.5.3 stops at 1.837. The host-component minors (1.830-1.832, 1.836, 1.848, 1.851, 1.859, 1.865) and the rest are described above `supportedCapabilityApi`.
 
 Agent model calls time out after `AGENT_CALL_TIMEOUT_MS` (default 5 minutes) of **silence**, not total duration, since 2.5.2; incoming stream data renews it (Engine `docs/CONFIGURATION.md`).
 

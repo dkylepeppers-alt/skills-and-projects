@@ -1,6 +1,6 @@
 # Export envelopes and import paths
 
-Checked against Engine **v2.5.2**, commit `fc0333c3fe978cda5e0b919bd6faec985901704e`, 2026-11-06; [checked release notes](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.2). The envelope union in `export.ts` is unchanged from 2.5.1; 2.5.2 changes payloads only (see [2.5.2 payload changes](#payload-changes-in-252)).
+Checked against Engine **v2.5.4**, commit `1d64edd2b2a1d78143671fb9532148bdf0076de1`, 2026-12-27; [checked release notes](https://github.com/Pasta-Devs/Marinara-Engine/releases/tag/v2.5.4). The envelope union in `export.ts` is unchanged since 2.5.1; releases since then change payloads only (see [Payload changes](#payload-changes-since-252)).
 
 The standard `marinara_*` entity exports use this wrapper, defined in `packages/shared/src/types/export.ts`. Other packages, themes, extensions, custom tools/functions, regex scripts and avatar models use different contracts below:
 
@@ -28,7 +28,7 @@ Export choices depend on the entity; not every content type has the same pair of
 
 - **Marinara Native** keeps the entity's native data and supported embedded images. It does not promise that every stored field, external ID, secret, generated runtime file or damaged image round-trips. See the limitations below.
 - **Compatible JSON** is an interop mapping (e.g. SillyTavern World Info or a plain `chara_card_v2`), not a smaller native envelope. Lorebook compatible exports retain several Marinara extension fields (including Outlets, activation/recursion/vector settings, decision activation and embedded images), but drop folders and other native state; use `lorebooks.md` for the exact retention list.
-- **Compatible PNG Card** is a static profile PNG with embedded V2 card data. For characters, both compatible formats fold non-empty `backstory` / `appearance` into `description`, clear sheet selection/reference use and omit gallery images; baked greeting assets return to their web links. PNG additionally keeps interactive onboarding and embeds sprites in `data.extensions.marinara.sprites`; Compatible JSON omits those two. Native keeps them in their own fields. See `characters-personas.md`.
+- **Compatible PNG Card** is a static profile PNG with embedded V2 card data. For characters, both compatible formats fold non-empty `backstory` / `appearance` into `description`, clear sheet selection/reference use and omit gallery images; baked greeting assets return to their web links. PNG additionally keeps Player Setup (`extensions.onboarding`) and embeds sprites in `data.extensions.marinara.sprites`; Compatible JSON omits those two. Native keeps them in their own fields. See `characters-personas.md`.
 
 Bulk lorebook export produces `marinara-lorebooks.zip` and always uses native format.
 
@@ -70,16 +70,27 @@ Detection is route-specific: entity envelopes by `type`, some content by shape, 
 
 Do not call native export universally lossless:
 
-- A **preset** export carries no `parameters` or stock `systemKey`; the importer hardcodes `parameters: {}`. Temperature, token limits, and penalties stay behind; since 2.5.2 presets cannot set token limits at all (`presets-and-prompts.md`). `scopedRegexMode` and `defaultChoices` do travel; section/group IDs are remapped.
+- A **preset** export carries its `parameters` since 2.5.4, minus token limits, which presets cannot set (`presets-and-prompts.md`). It carries no stock `systemKey`, and the built-in Universal Preset exports no parameters. `scopedRegexMode` and `defaultChoices` do travel; section/group IDs are remapped.
 - Preset **section** exports include `wrapInXml` and `xmlTagName`, which the importer ignores.
 - A **map template** drops chat-scoped image references; only Global Gallery references travel.
 - **Compatible** mappings have entity-specific losses, particularly card galleries/onboarding/PNG differences above.
 - **Animated avatar models/settings** are absent from character/persona card exports. Native profile export and backup include `avatar-models`, as well as static image directories. Keep original model files for a card-only transfer.
-- **Profile exports** redact credentials and local destinations: Discord Mirror webhook, DeepL API key, DeepLX URL and Intiface URL do not transfer. Restoring onto the same install preserves its existing local destinations. Token-count settings such as agents' Max Output Tokens are retained; they are not credentials. Profile import quarantines executable extensions/tools and themes rather than activating them. Agent-owned data tables are excluded (full data-directory backup is the install backup).
+- **Profile exports** redact credentials and local destinations: Discord Mirror webhook, DeepL API key, DeepLX URL, Intiface URL, push-notification settings, speech server addresses and keys, Professor Mari's permissions and the import-policy switches do not transfer. Restoring onto the same install preserves its existing local destinations. Token-count settings such as agents' Max Output Tokens are retained; they are not credentials. Importing a profile saves a safety copy first (**Undo Last Import**) and offers **Keep my current versions** for matching items. Profile import quarantines executable extensions/tools and themes rather than activating them. Agent-owned data tables are excluded (full data-directory backup is the install backup).
 - **Lorebook entry images** travel as embedded data URLs, capped at 64 MiB of images per export. A missing image file is skipped on export with a warning.
-- **A lorebook's cover picture** (v2.5.3 `imagePath` / `imageCrop`) does not travel in a native lorebook file: export writes the server path without the file, and import copies neither field. Set it again in the app (see `lorebooks.md`).
+- **Webhook tools** export without their saved **Webhook URL**; enter it again after import.
+- **Regex folders** are not in the regex JSON; a native profile keeps them.
+- **A lorebook's cover picture** (`imagePath` / `imageCrop`) does not travel in a native lorebook file: export writes the server path without the file, and import copies neither field. Set it again in the app (see `lorebooks.md`).
 
-## Payload changes in 2.5.2
+## Payload changes since 2.5.2
+
+2.5.3 and 2.5.4:
+
+- Character and persona files may carry `publicFace`, `imageNegativeTags` and `wardrobe` with its pictures embedded; personas also `nameAliases`. The `marinara_persona` payload stays flat although personas are now stored as cards.
+- Native card import restores gallery entries' names, descriptions and generation details. Importing a card already in the library can update it in place.
+- Characters and personas accept the same import formats (JSON, PNG, `.charx`, ZIP batches).
+- Presets carry `parameters` and `gameStorySettings`; regex scripts carry `trimScope`; chat settings profiles may carry `settings.presetVariables`.
+
+2.5.2:
 
 - Character and persona exports carry `cardFieldAlternatives` with `chatIds` cleared (backups keep them) and sprite folders.
 - Compatible card exports write embedded-book entry settings back in SillyTavern's `extensions` shape.
@@ -95,10 +106,10 @@ Do not call native export universally lossless:
 
 ## Pinned implementation sources
 
-- [Entity envelope union](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/types/export.ts)
-- [Native importer and restoration](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/import/marinara.importer.ts)
-- [JSON/native ZIP/JSONL/foreign card routes](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/import.routes.ts)
-- [Native/compatible character and persona exports](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/characters.routes.ts)
-- [Profile/backup assets, redaction and quarantine](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/routes/backup.routes.ts)
-- [Extension package transfer](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/client/src/lib/personal-extension-transfer.ts)
-- [Theme transfer UI](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/client/src/components/panels/SettingsPanel.tsx)
+- [Entity envelope union](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/shared/src/types/export.ts)
+- [Native importer and restoration](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/server/src/services/import/marinara.importer.ts)
+- [JSON/native ZIP/JSONL/foreign card routes](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/server/src/routes/import.routes.ts)
+- [Native/compatible character and persona exports](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/server/src/services/characters/card-export.ts)
+- [Profile export assets and redaction](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/server/src/services/backup/profile-export.ts), [profile import](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/server/src/services/backup/profile-import.ts) and [its quarantine](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/server/src/services/backup/profile-import-security.ts)
+- [Extension package transfer](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/client/src/lib/personal-extension-transfer.ts)
+- [Theme transfer UI](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/client/src/components/panels/SettingsPanel.tsx)

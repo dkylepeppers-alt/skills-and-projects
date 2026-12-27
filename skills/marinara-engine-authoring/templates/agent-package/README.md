@@ -10,13 +10,15 @@ placeholder, then run `node scripts/build-agent-catalog.mjs <id>`.
   `scripts/catalog-package-guidance.mjs`.
 - The manifest and the matching agent definition must carry the identical
   `description`.
+- Add a user-facing `packages/<id>/README.md`, starting from the catalog repo's
+  `.github/PACKAGE_README_TEMPLATE.md`.
 - Add the package's Agent Organizer store data (`store/store.json` entry,
   banner, icon) and run `node scripts/build-store.mjs`; catalog validation
   fails without it. See `references/agent-packages.md`.
 - These templates target the Agent Organizer catalog (Download Agents before
   Engine 2.5.2), not the in-app custom
   Agent file/folder importer; see `references/agent-definition.md` for that format.
-- `engine.min` is `2.5.2`, the floor for all new builds. Raise it only if the
+- `engine.min` is `2.5.4`, the floor for all new builds. Raise it only if the
   package needs a later release.
 - The `agents.json` template is shaped for a tracker. Bind its output to a
   verified Engine result handler before use; a new id does not create a parser.

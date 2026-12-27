@@ -1,4 +1,4 @@
-// Uptime Log: a sandboxed Server Extension (Engine 2.5.2+; needs macOS Seatbelt or
+// Uptime Log: a sandboxed Server Extension (Engine 2.5.4+; needs macOS Seatbelt or
 // Linux Bubblewrap on the host). Server code gets log, storage, managed timers and
 // onCleanup only: no filesystem, process, network or module loading.
 

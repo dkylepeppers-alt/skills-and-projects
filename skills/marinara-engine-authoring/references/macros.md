@@ -4,7 +4,7 @@ Contents: [Identity](#identity) · [Conversation](#conversation-mode) · [Runtim
 
 Docs: `docs/prompts/macros.md`, `docs/prompts/conditional-prompts.md`, `docs/prompts/preset-variables.md`.
 
-Verified against Engine **v2.5.2**, commit `fc0333c3fe978cda5e0b919bd6faec985901704e`: [macro implementation](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/shared/src/utils/macro-engine.ts), [prompt assembler](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/packages/server/src/services/prompt/assembler.ts), [conditional guide](https://github.com/Pasta-Devs/Marinara-Engine/blob/fc0333c3fe978cda5e0b919bd6faec985901704e/docs/prompts/conditional-prompts.md). Source code wins when documentation differs.
+Verified against Engine **v2.5.4**, commit `1d64edd2b2a1d78143671fb9532148bdf0076de1`: [macro implementation](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/shared/src/utils/macro-engine.ts), [prompt assembler](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/packages/server/src/services/prompt/assembler.ts), [conditional guide](https://github.com/Pasta-Devs/Marinara-Engine/blob/1d64edd2b2a1d78143671fb9532148bdf0076de1/docs/prompts/conditional-prompts.md). Source code wins when documentation differs.
 
 A macro is `{{tag}}` text replaced when the prompt is built. There is no switch — any field that supports macros always resolves them. Built-in names are case-insensitive. Macros work in character cards, personas, lorebook entries, prompt sections, and chat messages.
 
@@ -17,11 +17,23 @@ A macro is `{{tag}}` text replaced when the prompt is built. There is no switch 
 | `{{userNamePhonetic}}` / `{{charNamePhonetic}}` | phonetic name, falling back to the plain name |
 | `{{characters}}` | every character in the chat, comma-joined, **including inactive (turned-off) characters** since 2.5.2; names only, it adds no cards to the prompt. For the active cast use `{{char}}` with `{{group}}` |
 | `{{group}}` | the other active characters in a group, excluding the responder |
-| `{{persona}}` | persona description + personality + backstory + appearance + scenario |
+| `{{persona}}` | persona description + personality + backstory + appearance + scenario; not Public Face |
 | `{{personaDescription}}`, `{{personaPersonality}}`, `{{personaBackstory}}`, `{{personaAppearance}}`, `{{personaScenario}}` | individual persona fields |
 | `{{description}}`, `{{personality}}`, `{{backstory}}`, `{{appearance}}`, `{{scenario}}`, `{{example}}`, `{{charSysInfo}}`, `{{charPostHistory}}` | the responding character's fields |
+| `{{publicFace}}`, `{{personaPublicFace}}` | the card's Public Face; the only macros that send it |
+| `{{outfit}}`, `{{personaOutfit}}` | the outfit worn in this chat, from the wardrobe |
 | `{{<21-char-card-ID>}}` | another character's name; in Roleplay chats with a prompt preset it also pulls that card's description, personality, appearance, backstory, scenario, and examples into context. Elsewhere it is only the name |
-| `{{persona-<21-char-card-ID>}}` | the same for another persona |
+| `{{persona-<21-char-card-ID>}}` | the same for another persona, without Example Dialogue |
+
+A suffix after the ID chooses what it gives:
+
+| Suffix | Text | Card added |
+|---|---|---|
+| `.name` | the name | none |
+| `.description`, `.personality`, `.backstory`, `.appearance`, `.scenario`, `.publicFace`, `.example` / `.example_dialogue` | that field | none |
+| `.all` | the name | every field above plus system prompt, post-history, depth prompt, About Me, Convo Behavior, creator, version, tags, RPG attributes and tracker defaults |
+
+An unknown suffix leaves the tag literal. One prompt adds at most eight referenced cards; further IDs are only names. ID macros also work in Author's Notes and, in Roleplay with a preset, in activated lorebook entries. In an Individual group a reference adds the card only to the turns that read it.
 
 ID macros need a real card ID copied from the app, so they cannot be pre-filled in authored content. Since 2.5.2 an ID macro written only in a card's creator notes no longer pulls that card into the prompt, and pulled-in cards never contribute their creator notes. The referenced card's greetings are excluded; its lorebooks keep their normal activation rules. A card already in the chat just becomes its name and is not added twice.
 
@@ -37,13 +49,13 @@ Placing `{{char_about}}` / `{{persona_about}}` yourself in a one-character conve
 
 `{{reasoning}}` reports the effective level sent to the model: `low`, `medium`, `high`, `xhigh`, `max`, or `off`. `{{#if reasoning}}` is false for `off`. An existing preset or chat variable with that exact spelling retains ownership of the name, unlike most built-ins; Maximum reports the highest level the selected model supports.
 
-`{{agent::TYPE}}` inserts a saved agent output and is resolved last, so agent text cannot inject further macros. The Preset Editor's Agent Sections group writes the correct tag for you.
+`{{agent::TYPE}}` inserts a saved agent output and is resolved last, so agent text cannot inject further macros. The Preset Editor's Agent Sections group writes the correct tag for you. Inside an agent's own prompt template it inserts the saved state of an active tracker (`world-state`, `character-tracker`, `persona-stats`, `quest`, `custom-tracker`, `inventory-tracker`, `beholder`); other types insert nothing there. Agent templates can read chat variables; a `setvar` in one stays in that prompt.
 
 ## Outlets and lorebook size
 
-`{{outlet::name}}` collects activated lorebook entries whose position is Outlet and whose `outletName` matches exactly — case-sensitive. Entries sharing a name are joined in `order`, newline-separated. No matches resolves to nothing; outlet content cannot call another outlet.
+`{{outlet::name}}` collects activated lorebook entries whose position is Outlet and whose `outletName` matches exactly — case-sensitive. Entries sharing a name are joined in `order`, newline-separated. No matches resolves to nothing; outlet content cannot call another outlet. Outlets fill preset sections and the Conversation prompt; in a Conversation, an entry whose outlet the prompt never uses goes into the ordinary lore block instead. Game chats leave outlets empty.
 
-`{{lorebooksize::<lorebookId>}}` resolves to that book's total entry count, including disabled entries and folders' contents; unknown IDs resolve to `0`. Engine v2.5.3 marks it deprecated in the macro picker; for ordering new Lorebook Keeper entries, use the Lorebook Writer's **Growing** order instead (`lorebooks.md`). It still resolves.
+`{{lorebooksize::<lorebookId>}}` resolves to that book's total entry count, including disabled entries and folders' contents; unknown IDs resolve to `0`. It is deprecated in the macro picker; for ordering new Lorebook Keeper entries, use the Lorebook Writer's **Growing** order instead (`lorebooks.md`). It still resolves.
 
 `{{include::ENTRY}}` pastes the content of a lorebook entry, found by ID or by case-insensitive name. Inside an entry, a name is looked up in that entry's own book; elsewhere, in the books this chat uses. `{{include::BOOK::ENTRY}}` names the book explicitly, and that book need not be attached or enabled. The included entry need not activate and may be disabled, so "include-only" entries are a valid pattern. Included text resolves its own macros and may include further entries; a cycle or a missing target resolves to nothing. Names are plain text — `{{include::{{char}}}}` does not work.
 
@@ -57,7 +69,7 @@ Because names are portable and IDs are not, offline-authored content should incl
 
 Story clock: `{{date.world_state}}`, `{{time.world_state}}` and `{{weekday.world_state}}` read the in-world date and time tracked by the World State agent, in its original format. `weekday` uses a custom Weekday / Day of Week field, a weekday written in the tracked date, or the weekday of a valid `YYYY-MM-DD` date. They follow the swipe being shown (regeneration uses the state the replacement reply starts from), are empty when nothing is tracked, never fall back to real time, and work in conditions: `{{#if weekday.world_state == "Monday"}}…{{/if}}`. They work in prompts and agent templates.
 
-`{{random}}` (0–100), `{{random:X:Y}}`, `{{random::A::B::C}}` (picks one option), `{{random::A@2::B@0.5}}` (weighted), `{{roll:XdY}}` (also `{{roll:d20}}` for one die and `{{roll:1d8+3}}` with a modifier, as documented in v2.5.2; `{{roll:...}}` typed in the chat message box resolves before sending).
+`{{random}}` (0–100), `{{random:X:Y}}`, `{{random::A::B::C}}` (picks one option), `{{random::A@2::B@0.5}}` (weighted), `{{roll:XdY}}` (also `{{roll:d20}}` for one die and `{{roll:1d8+3}}` with a modifier, `{{roll:...}}` typed in the chat message box resolves before sending).
 
 Range endpoints are inclusive nonnegative integers (reversed endpoints are normalized). A missing weight is 1; decimal and zero weights work, and all-zero weights produce empty text. **Keep random options free of variable writes.** The conditional-resolution pass processes variable operations before the random choice, so `setvar` in an unselected option can still run. The selected option then receives a nested macro-resolution pass; that does not make random options lazy for side effects.
 
@@ -110,7 +122,7 @@ Open with one or two sentences describing the new location.
 
 `decision:` is yes/no. `decision_choice:` picks one of the values it is compared against anywhere in the prompt, or none. Both combine with `&&`, `||`, `{{else}}`, and nesting, and macros inside the statement resolve first.
 
-Modifiers go after the statement, in any order: `sticky:N` (keep a yes for the next N turns), `cooldown:N` (then read as no for N turns), `until:"…"` / `while:"…"` (keep a yes until a second statement is true, or while it stays true; `decision:` only), `every:N` (ask on first reach, then every N turns; false between checks), `priority:high|low` (default medium).
+Modifiers go after the statement, in any order: `sticky:N` (keep a yes for the next N turns), `cooldown:N` (then read as no for N turns), `until:"…"` / `while:"…"` (keep a yes until a second statement is true, or while it stays true; `decision:` only), `every:N` (ask on first reach, then every N turns; false between checks), `priority:high|low` (default medium). For a picture-reading Decision model, `pictures:N` (up to 3) and `clips:1` send the chat's newest media with the question, and `media_within:N` asks only when one of the newest N messages has any.
 
 With sticky, `until` defaults to `:and` (end at whichever ends first), while `while` defaults to `:or` (whichever ends last). Append `:and` / `:or` explicitly to change this; `:restrict` / `:extend` are aliases. Once latched on, the second statement is asked instead of the first. **An unanswered until/while check preserves the existing hold**, rather than ending it. For `decision_choice`, sticky holds the chosen option; cooldown makes all comparisons false. Regenerating/swiping the same latest message does not advance timers. Repeated statements use the longest sticky/cooldown and highest priority supplied.
 

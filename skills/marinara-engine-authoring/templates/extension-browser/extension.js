@@ -1,4 +1,4 @@
-// Scene Notes: a sandboxed Browser Extension (Engine 2.5.2+).
+// Scene Notes: a sandboxed Browser Extension (Engine 2.5.4+).
 // Keeps one private note per chat. Uses only documented APIs: storage, context,
 // ui.registerContribution, ui.showWindow and onCleanup. No capabilities are needed,
 // because chat IDs are always available; add read_active_characters only if the

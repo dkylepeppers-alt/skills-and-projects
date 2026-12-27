@@ -1,10 +1,10 @@
 # Validate authored artifacts against the release source
 
-The harness imports the Engine's actual Zod schemas. The baseline is **Engine v2.5.2**, commit `fc0333c3fe978cda5e0b919bd6faec985901704e`, with **Agents** commit `ffde8ea4035868c064eb3b2ffd675f1f807c57ed` for map hierarchy profiles. Repository pins are also in `../references/source-baseline.json`.
+The harness imports the Engine's actual Zod schemas. The baseline is **Engine v2.5.4**, commit `1d64edd2b2a1d78143671fb9532148bdf0076de1`, with **Agents** commit `30e9d7a1874e0ab84252a88e195f75569808347d` for map hierarchy profiles. Repository pins are also in `../references/source-baseline.json`.
 
 ## Setup and run
 
-Use Node 24 (the release supports Node >=24 and <27), **Zod 4.6.x** and a TypeScript loader. Engine v2.5.2 moved its shared schemas from Zod 3 to Zod 4 (`^4.6.7`); with Zod 3 the harness crashes before any check (`lorebookScopeSchema.prefault is not a function`). A full application install is unnecessary for these schema checks. The source checkout must resolve `zod` from its own directory or a parent directory; installing it only beside an unrelated CLI is insufficient.
+Use Node 24 (the release supports Node >=24 and <27), **Zod 4.6.x** and a TypeScript loader. The Engine's shared schemas use Zod 4 (`^4.6.7`); with Zod 3 the harness crashes before any check (`lorebookScopeSchema.prefault is not a function`). A full application install is unnecessary for these schema checks. The source checkout must resolve `zod` from its own directory or a parent directory; installing it only beside an unrelated CLI is insufficient.
 
 ```bash
 mkdir marinara-validation
@@ -12,9 +12,9 @@ cd marinara-validation
 npm init -y
 npm install zod@4.6.7 tsx@4.20.6
 git clone https://github.com/Pasta-Devs/Marinara-Engine.git
-git -C Marinara-Engine checkout fc0333c3fe978cda5e0b919bd6faec985901704e
+git -C Marinara-Engine checkout 1d64edd2b2a1d78143671fb9532148bdf0076de1
 git clone https://github.com/Pasta-Devs/Marinara-Agents.git
-git -C Marinara-Agents checkout ffde8ea4035868c064eb3b2ffd675f1f807c57ed
+git -C Marinara-Agents checkout 30e9d7a1874e0ab84252a88e195f75569808347d
 
 MARINARA_ENGINE_ROOT="$PWD/Marinara-Engine" \
 MARINARA_AGENTS_ROOT="$PWD/Marinara-Agents" \
@@ -31,12 +31,12 @@ Run from the directory that contains the loader's `node_modules`, or give `--imp
 | Map | Definition structure, parent cycles, dangling links, layer ordering, depth/count limits; optional hierarchy profile plus location/type references. |
 | Native character | V2 card shape and nested release character schema. This is a strict authoring check; it does not emulate native import's salvage of invalid onboarding/sheets, restore sprites/gallery, or decode avatar models. |
 | Native persona | Create boundary; import's tolerant salvage/defaulting can accept more than this strict authoring check. Embedded image restoration is not simulated. |
-| Native preset | Preset/groups/sections/choices, duplicate remapping IDs, marker configuration and order/group references. Mirrors imported boolean coercion, JSON-string fields, legacy mode-prompt aliases, scoped-regex normalization and `skipWrap`. Parameters carried in a file produce a warning because native import discards them. |
+| Native preset | Preset/groups/sections/choices, duplicate remapping IDs, marker configuration and order/group references. Mirrors imported boolean coercion, JSON-string fields, legacy mode-prompt aliases, scoped-regex normalization and `skipWrap`. `parameters` are checked field by field against the release schema; token limits warn because import drops them. Also checks `gameStorySettings`. |
 | Current regex export / legacy array | Unwraps `kind: "marinara.regex-scripts"` / `regexScripts`; every script is checked against `importRegexScriptSchema`; warns separately for patterns that import but fail the editor's backtracking-safety check. |
-| Agent package `manifest.json` | `capabilityPackageManifestSchema`; fails a Capability API minor above 816 (v2.5.2's ceiling); warns when `engine.min` is below 2.5.2 or a `files[]` hash/size does not match the file beside it (run the catalog builder). When `entrypoints.agents` exists beside it, also checks that file and the catalog's description rule using the Agents repo's own `withoutPackageActivationGuidance` (the package-id agent's description equals `manifest.description`, or it without the package's activation sentence). Fails if no Agents checkout is available. |
+| Agent package `manifest.json` | `capabilityPackageManifestSchema`; fails a Capability API minor above 876 (v2.5.4's ceiling); warns when `engine.min` is below 2.5.4 or a `files[]` hash/size does not match the file beside it (run the catalog builder). When `entrypoints.agents` exists beside it, also checks that file and the catalog's description rule using the Agents repo's own `withoutPackageActivationGuidance` (the package-id agent's description equals `manifest.description`, or it without the package's activation sentence). Fails if no Agents checkout is available. |
 | Agent `agents.json` | `packagedAgentDefinitionsSchema`. |
 | Personal/External extension `manifest.json` | Collects the manifest's folder exactly as **Import Extension Folder** does, runs the Engine's own `collectFolderPackageEntries` and `normalizePersonalExtensionImportEntry`, then `createPersonalExtensionSchema`, then the extension lint below. Fails if a root collection file (`marinara-extensions.json` …) in that folder would be imported instead of the given manifest. Warns on `full_page_access` and on legacy `marinara.extension` without `capabilities`. |
-| Custom tool (`marinara.function`, `marinara.function-folder`, or `functions` / `customTools` / `tools` collections) | Mirrors the Functions import. A file named `marinara-functions.json` or `manifest.json` is checked as a ZIP/folder package rooted at its directory (`collectFolderPackageEntries`; each tool's `*Path` fields resolve beside its own manifest). Any other JSON is checked as a loose file, which the Engine imports without resolving `*Path` fields, so those produce a warning. Then `prepareCustomToolImportEntry` and `createCustomToolSchema`; fails a script tool with no body; warns that webhook/script tools import disabled for review. |
+| Custom tool (`marinara.function`, `marinara.function-folder`, or `functions` / `customTools` / `tools` collections) | Mirrors the tool import (**Presets → Tools**). A file named `marinara-functions.json` or `manifest.json` is checked as a ZIP/folder package rooted at its directory (`collectFolderPackageEntries`; each tool's `*Path` fields resolve beside its own manifest). Any other JSON is checked as a loose file, which the Engine imports without resolving `*Path` fields, so those produce a warning. Then `prepareCustomToolImportEntry` and `createCustomToolSchema`; fails a script tool with no body; warns that webhook/script tools import disabled for review. |
 | Ruleset package `.ruleset.json` | The Engine server's own `readRulesetPackageFile`: format, manifest, base64, hashes, sizes, catalogs and translations. |
 | Story script (`storyVersion`) | `storyScriptSchema` structure only. World bindings (places, people, fights) need the game's world and are not checked. |
 | Chat settings profile (`marinara_chat_settings_profile` / `marinara_chat_preset`) | Mirrors the import route: name, chat mode (`visual_novel` → `roleplay`), strict `chatPresetSettingsSchema`. |
@@ -48,8 +48,6 @@ All content, extension and agent-package files in `../templates/` pass against t
 Folder-shaped exports and binary `.marinara` packages need their actual loader/unpacking step before this JSON CLI: validate each extracted supported native envelope. Passing a whole folder package to this tool is an unsupported-format failure, not an import claim.
 
 **The Agents checkout is required** for map hierarchy profiles and agent packages; those checks fail rather than skip or approximate without it. The validator uses `MARINARA_AGENTS_ROOT`, or a `Marinara-Agents` folder next to the Engine checkout (the layout the setup above creates), so the variable is optional in that layout. An Agents model that is present but cannot load also fails. The bridge re-exports the real Engine spatial schemas/utilities for the pinned maps model, from a built checkout's actual shared `dist/index.js` when present. No fabricated replacement schema is used. Future maps model imports may need a bridge update.
-
-Zod 4 shim: World Maps 1.8.0 (`maps-model.ts:49-50` at the pinned Agents commit) still calls Zod 3 `.innerType()` on the Engine's refined `spatialContextDefinitionSchema`. Under Engine v2.5.2 that throws `innerType is not a function`. The maps model's shared import always resolves to `maps-shared-bridge.cjs`, which loads a built checkout's `dist/index.js` when present (else the source schemas) and adds `innerType()` only when it is missing, returning the same Engine schema cloned without its refinement checks, which is what Zod 3 returned. Engine parsing is unchanged, and the shim applies to built and source checkouts alike. A regression confirms an invalid profile still fails.
 
 ## Regression checks
 
@@ -67,7 +65,7 @@ Schema success is not a live import test. If the application differs, compare it
 
 ## Extension lint and offline stub
 
-Both need only Node (no Engine checkout, no TypeScript loader). They follow Engine v2.5.2 `docs/extending/writing-personal-extensions.md` (Browser API version 6) and `PERSONAL_EXTENSION_UI_LIMITS`.
+Both need only Node (no Engine checkout, no TypeScript loader). They follow Engine v2.5.4 `docs/extending/writing-personal-extensions.md` (Browser API version 6) and `PERSONAL_EXTENSION_UI_LIMITS`.
 
 **`lint-extension.mjs`** statically checks extension JavaScript:
 

@@ -58,8 +58,8 @@ function warn(message: string) {
 }
 
 /** Engine release this skill targets; every build assumes it or later. */
-const ENGINE_FLOOR = [2, 5, 2];
-const SUPPORTED_CAPABILITY_MINOR = 816;
+const ENGINE_FLOOR = [2, 5, 4];
+const SUPPORTED_CAPABILITY_MINOR = 876;
 
 function semverBelow(value: unknown, floor: number[]) {
   const match = typeof value === "string" ? /^(\d+)\.(\d+)\.(\d+)/.exec(value) : null;
@@ -278,6 +278,7 @@ function validatePreset(data: any) {
       imagePath: preset.imagePath ?? null,
       conversationPrompt: String(preset.conversationPrompt ?? preset.conversation_prompt ?? ""),
       gamePrompt: String(preset.gamePrompt ?? preset.game_prompt ?? ""),
+      gameStorySettings: loose(preset.gameStorySettings ?? preset.game_story_settings, null),
       variableGroups: loose(preset.variableGroups, []),
       variableValues: loose(preset.variableValues, {}),
       parameters: {},
@@ -286,8 +287,15 @@ function validatePreset(data: any) {
       author: String(preset.author ?? ""),
     }),
   );
-  if (preset.parameters !== undefined) {
-    console.log("  warn  preset carries `parameters`, but import discards them (hardcoded to {})");
+  // Import keeps each valid parameter, silently drops malformed ones, and never keeps token limits.
+  const parameters = loose(preset.parameters, {});
+  if (!record(parameters)) {
+    failures += 1;
+    console.log("  FAIL  preset parameters must be an object or its JSON text; import drops them");
+  } else {
+    report("preset parameters", promptSchemas.generationParametersSchema.safeParse(parameters));
+    const limits = ["maxTokens", "maxContext", "useMaxContext"].filter((key) => key in parameters);
+    if (limits.length) warn(`preset parameters carry ${limits.join(", ")}; presets cannot set token limits and import drops them`);
   }
 
   const groupIds = new Set<string>();
@@ -409,10 +417,10 @@ async function validateAgentManifest(manifest: any, filePath: string) {
   const shared = await engineShared();
   report("capability package manifest", shared.capabilityPackageManifestSchema.safeParse(manifest));
   if (semverBelow(manifest.engine?.min, ENGINE_FLOOR))
-    warn(`engine.min ${manifest.engine.min} is below the 2.5.2 floor this skill builds for`);
+    warn(`engine.min ${manifest.engine.min} is below the 2.5.4 floor this skill builds for`);
   const minor = manifest.capabilityApi?.minor;
   if (typeof minor === "number" && minor > SUPPORTED_CAPABILITY_MINOR)
-    problem(`capabilityApi.minor ${minor} is above the ${SUPPORTED_CAPABILITY_MINOR} that Engine v2.5.2 supports; it will not install`);
+    problem(`capabilityApi.minor ${minor} is above the ${SUPPORTED_CAPABILITY_MINOR} that Engine v2.5.4 supports; it will not install`);
   const dir = resolve(dirname(filePath));
   for (const file of Array.isArray(manifest.files) ? manifest.files : []) {
     const target = typeof file?.path === "string" ? resolve(dir, file.path) : null;

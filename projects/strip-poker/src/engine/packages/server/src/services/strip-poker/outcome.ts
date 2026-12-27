@@ -170,12 +170,13 @@ export const MINOR_HINT = new RegExp(
   "i",
 );
 
-/** Every number the text gives as an age, labelled ("Age: 27") or in prose ("a 27-year-old", "aged 27"). */
+/** Every number the text gives as an age, labelled ("Age: 27", "age 27") or in prose ("a 27-year-old", "aged 27"). */
 export function agesIn(text: string): number[] {
   const patterns = [
-    /\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4})\b/gi,
-    /\b(\d{1,4})[\s-]*(?:years?[\s-]*old|y\/?o\b)/gi,
-    /\baged (\d{1,4})\b/gi,
+    /\bage\b["'*\s]*[:=\-–]?["'*\s]*(\d{1,4})\b/gi,
+    /\b(\d{1,4})[\s-]*(?:years?|yrs?)[\s-]*(?:old|of age)\b/gi,
+    /\b(\d{1,4})\s*y\/?o\b/gi,
+    /\b(?:aged|turned|turning) (\d{1,4})\b/gi,
   ];
   return patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => Number(match[1])));
 }
@@ -185,23 +186,30 @@ export function agesIn(text: string): number[] {
  * "Age: N" line, every such age has to be 18 or over, no age anywhere in the card may be under 18 (a prose age can be
  * someone else's, so it never proves adulthood but can still rule it out), and no word may point younger.
  */
-export function provenAdult(ageField: unknown, cardText: string): boolean {
-  const field = ageField === undefined || ageField === null ? "" : String(ageField).trim();
+export function provenAdult(ageFields: readonly unknown[], ownText: string, cardText: string): boolean {
   const proof: number[] = [];
-  if (field) {
+  for (const raw of ageFields) {
+    const field = raw === undefined || raw === null ? "" : String(raw).trim();
+    if (!field) continue;
     const parsed = /^(\d{1,3})(?:\s*(?:years?(?:\s*old)?|y\/?o))?$/i.exec(field);
     if (!parsed) return false;
     proof.push(Number(parsed[1]));
   }
-  proof.push(...[...cardText.matchAll(/\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4})\b/gi)].map((match) => Number(match[1])));
+  // An "Age: N" line of the card's own description or personality, at the start of a line.
+  proof.push(...[...ownText.matchAll(/^[\s*_-]*age\b["'*\s]*[:=]["'*\s]*(\d{1,3})\b/gim)].map((match) => Number(match[1])));
   if (!proof.length || proof.some((age) => age < 18)) return false;
   if (agesIn(cardText).some((age) => age < 18)) return false;
-  return !MINOR_HINT.test(`${field}\n${cardText}`);
+  return !MINOR_HINT.test(cardText);
+}
+
+/** The age an age field gives in words ("sixteen"), if it is under 18. */
+export function wordAgeUnder18(field: unknown): boolean {
+  return typeof field === "string" && new RegExp(String.raw`^\s*(?:${UNDER_18_WORDS})\b`, "i").test(field);
 }
 
 /** Wear that may show more than ordinary clothes. In a guarded picture any of it means the blanket. */
 const REVEALING =
-  /\b(?:sheer|transparent|see-?through|fishnet\w*|mesh|open|unbuttoned|unzipped|crotchless|cut-?outs?|backless|lingerie|negligee|nightie|bikini|thong|g-?string|bra|bralette|panties|underwear|boxers|briefs|lace|lacy|pasties|towel|harness)\b/i;
+  /\b(?:sheer|transparent|see[\s-]?through|translucent|low-?cut|plunging|topless|bottomless|corset|bustier|micro\w*|skimpy|revealing|nipple\w*|strapless|fishnet\w*|mesh|open|unbuttoned|unzipped|crotchless|cut-?outs?|backless|lingerie|negligee|nightie|bikini|thong|g-?string|bra|bralette|panties|underwear|boxers|briefs|lace|lacy|pasties|towel|harness)\b/i;
 
 export function statedAge(text: string): number | null {
   const labelled = /\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4})\b/i.exec(text);

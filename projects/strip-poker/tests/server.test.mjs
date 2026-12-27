@@ -220,8 +220,9 @@ describe("after a hand", () => {
     const engine = await host({ cards });
     engine.finishHand(STRIPPED, "b>a>c");
     await posted(engine);
-    const { payload } = engine.calls.requests.find((call) => call.url === "/api/characters/avatar-generation");
-    const { prompt, negativePrompt } = payload.promptOverrides[0];
+    const request = engine.calls.requests.find((call) => call.url === "/api/characters/avatar-generation");
+    if (!request) return null; // a card under 18 stops the table: no picture at all
+    const { prompt, negativePrompt } = request.payload.promptOverrides[0];
     return { prompt, negativePrompt, line: (name) => prompt.split("\n").find((row) => row.startsWith(`- ${name},`)) };
   };
   test("without a stated adult age for every seat, the picture keeps the blanket and the nudity guard", async () => {
@@ -242,8 +243,16 @@ describe("after a hand", () => {
       younger("teenaged"),
       younger("a preteen"),
       younger("one of the minors"),
+      younger("age 16 in this story"),
+      younger("16 years of age"),
+      younger("a girl who just turned 15"),
+      { ...adults, b: { age: 30, extensions: { appearance: "b has red hair", age: 15 } } },
+      { ...adults, b: { age: 30, extensions: { appearance: "b has red hair", profile: { age: 15 } } } },
+      { ...adults, b: { description: "b's notes say she is an adult.", scenario: "Age: 30" } },
     ]) {
-      const { line, negativePrompt } = await drawn(cards);
+      const picture = await drawn(cards);
+      if (!picture) continue;
+      const { line, negativePrompt } = picture;
       assert.match(line("a"), /wrapped from the shoulders down in a large thick blanket$/);
       assert.match(line("c"), /wrapped from the shoulders down in a large thick blanket$/);
       assert.match(negativePrompt, /nudity/);
@@ -251,14 +260,14 @@ describe("after a hand", () => {
   });
   test("in a guarded picture, revealing wear counts as uncovered", async () => {
     const engine = await host();
-    engine.finishHand({ ...NO_CHIPS, clothing: { ...NO_CHIPS.clothing, c: ["sheer blouse", "skirt"] } }, "b>a>c");
+    engine.finishHand({ ...NO_CHIPS, clothing: { ...NO_CHIPS.clothing, c: ["see through blouse", "skirt"] } }, "b>a>c");
     await posted(engine);
     const { payload } = engine.calls.requests.find((call) => call.url === "/api/characters/avatar-generation");
     const c = payload.promptOverrides[0].prompt.split("\n").find((row) => row.startsWith("- c,"));
     assert.match(c, /blanket$/);
   });
   test("when every seat states an adult age, the picture shows exactly what is left on", async () => {
-    const { prompt, negativePrompt, line } = await drawn(adults);
+    const { prompt, negativePrompt, line } = (await drawn(adults)) ?? assert.fail("no picture");
     assert.doesNotMatch(prompt, /blanket|fully covered/);
     assert.doesNotMatch(negativePrompt, /nudity|nude|topless|nsfw/);
     assert.match(negativePrompt, /child, teenager/);

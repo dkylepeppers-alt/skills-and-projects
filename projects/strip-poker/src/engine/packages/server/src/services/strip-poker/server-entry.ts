@@ -16,6 +16,7 @@ import {
   readReactions,
   statedAge,
   provenAdult,
+  wordAgeUnder18,
   type Player,
   type StyleProfile,
 } from "./outcome.js";
@@ -149,11 +150,17 @@ function base64Of(bytes: Uint8Array): string {
 /** The human's seat, as the Engine names it. */
 const humanSeatOf = (chat: ChatRecord) => chat.personaId || "human";
 
-/** Every string in a card, however deep (name, description, scenario, first message, tags, extensions…). */
-function textsIn(value: unknown, depth = 0): string[] {
-  if (typeof value === "string") return [value];
-  if (depth > 8 || !value || typeof value !== "object") return [];
-  return Object.values(value as Record<string, unknown>).flatMap((item) => textsIn(item, depth + 1));
+/**
+ * Every string and number in a card as "key: value", however deep (name, scenario, first message, tags, extensions…),
+ * so a nested age still reads as a labelled one. Past the depth limit it gives a line that fails the adult check.
+ */
+function textsIn(value: unknown, key = "", depth = 0): string[] {
+  if (typeof value === "string" || typeof value === "number") return [key ? `${key}: ${value}` : String(value)];
+  if (!value || typeof value !== "object") return [];
+  if (depth > 8) return ["age: 0"];
+  return Object.entries(value as Record<string, unknown>).flatMap(([name, item]) =>
+    textsIn(item, Array.isArray(value) ? key : name, depth + 1),
+  );
 }
 
 function playerOf(row: CardRow): Player & { minor: boolean; adult: boolean } {
@@ -169,9 +176,13 @@ function playerOf(row: CardRow): Player & { minor: boolean; adult: boolean } {
     about: about.join("\n").slice(0, 2500),
     looks: (appearance || text(card.description)).replace(/\s+/g, " ").slice(0, 350),
     avatarPath: row.avatarPath ?? null,
-    minor: age !== null && age < ADULT_AGE,
+    minor: (age !== null && age < ADULT_AGE) || wordAgeUnder18(extensions.age) || wordAgeUnder18(card.age),
     // For the picture only, and failing closed: see provenAdult. It reads every text in the card, not just `about`.
-    adult: provenAdult(extensions.age ?? card.age, [row.id, ...textsIn(card)].join("\n")),
+    adult: provenAdult(
+      [extensions.age, card.age],
+      [card.description, card.personality].map(text).join("\n"),
+      [row.id, ...textsIn(card)].join("\n"),
+    ),
   };
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Static checks for Marinara Personal/External Extension JavaScript, written against
- * Engine v2.5.2 `docs/extending/writing-personal-extensions.md` (Browser API version 6).
+ * Engine v2.5.4 `docs/extending/writing-personal-extensions.md` (Browser API version 6).
  * It is a heuristic text scan, not a parser: it catches the common mistakes (APIs the
  * runtime does not have, sandbox-forbidden globals, capability mismatches, missing
  * cleanup) and never proves code correct. Needs no Engine checkout.
@@ -15,7 +15,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The documented `marinara` surface per runtime at Engine v2.5.2. */
+/** The documented `marinara` surface per runtime at Engine v2.5.4. */
 const COMMON = [
   "runtime", "version", "extensionId", "extensionName", "capabilities",
   "log.debug", "log.info", "log.warn", "log.error",
@@ -215,7 +215,7 @@ export function lintExtensionSource(source, { runtime = "client", capabilities =
     if (allowed.has(name) || seen.has(name)) continue;
     seen.add(name);
     const where = runtime === "server" ? "Server Extensions" : fullPage ? "full-page extensions" : "sandboxed Browser Extensions";
-    add("error", `marinara.${name} is not a documented API for ${where} at Engine 2.5.2`, match.index);
+    add("error", `marinara.${name} is not a documented API for ${where} at Engine 2.5.4`, match.index);
   }
 
   // 2. Runtime boundary: globals that do not exist (or are untrusted) there.

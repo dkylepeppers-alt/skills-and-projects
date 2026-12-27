@@ -9,6 +9,7 @@
       "findRegex": " {2,}",
       "replaceString": " ",
       "trimStrings": [],
+      "trimScope": "result",
       "placement": [
         "ai_output"
       ],

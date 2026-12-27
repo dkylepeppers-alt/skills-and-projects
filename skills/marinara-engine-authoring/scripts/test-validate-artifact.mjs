@@ -89,6 +89,21 @@ try {
     value.data.choiceBlocks = [{ variableName: "tone", question: "Tone", options: JSON.stringify([{ id: "direct", label: "Direct", value: "Direct" }]) }];
     const result = run([fixture("new-preset", value)]); assert.equal(result.status, 0, result.output);
   });
+  check("preset parameters and Game story settings are checked; token limits warn", () => {
+    const value = preset([
+      { id: "old", name: "History", enabled: true, isMarker: true, markerConfig: { type: "chat_history" } },
+      { id: "new", name: "Recent", enabled: true, isMarker: true, markerConfig: { type: "recent_history", recentHistoryOptions: { recentMessages: 6 } } },
+      { id: "wear", name: "Wardrobe", enabled: true, isMarker: true, markerConfig: { type: "current_wardrobe" } },
+    ]);
+    value.data.preset.parameters = JSON.stringify({ temperature: 0.8, reasoningEffort: "minimal", maxTokens: 900 });
+    value.data.preset.gameStorySettings = { storyStyle: "gentle", violence: null, contentBoundaries: "spiders" };
+    const result = run([fixture("preset-parameters", value)]); assert.equal(result.status, 0, result.output);
+    assert.match(result.output, /ok\s+preset parameters/); assert.match(result.output, /warn.*maxTokens/);
+    value.data.preset.parameters = { temperature: 9 };
+    rejected(value, /preset parameters/);
+    value.data.preset.parameters = {}; value.data.preset.gameStorySettings.storyStyle = "cozy";
+    rejected(value, /storyStyle/);
+  });
   check("preset data without preset object cannot become an empty success", () => rejected({ type: "marinara_preset", version: 1, data: {} }));
   check("one bad file does not prevent later file validation", () => {
     const result = run([fixture("wrong-shape", { type: "marinara_lorebook", version: 1, data: null }), resolve(scripts, "../templates/character.marinara.json")]);
@@ -165,12 +180,18 @@ try {
     [join(templates, "agent-package/manifest.json"), join(templates, "agent-package/agents.json")],
     /ok\s+capability package manifest[\s\S]*ok\s+agents\.json packaged agent definitions[\s\S]*ok\s+packaged agent definitions/,
   ));
+  check("the validator's Capability API ceiling is the checkout's own", () => {
+    const source = readFileSync(resolve(process.env.MARINARA_ENGINE_ROOT, "packages/shared/src/schemas/capability-package.schema.ts"), "utf8");
+    const minor = Number(/supportedCapabilityApi = Object\.freeze\(\{ major: 1, minor: (\d+)/.exec(source)?.[1]);
+    const ceiling = Number(/SUPPORTED_CAPABILITY_MINOR = (\d+)/.exec(readFileSync(validator, "utf8"))?.[1]);
+    assert.equal(ceiling, minor);
+  });
   check("a Capability API minor above the supported one fails", () => {
     const manifest = JSON.parse(readFileSync(join(templates, "agent-package/manifest.json"), "utf8"));
     rejected({ ...manifest, schemaVersion: 2, capabilityApi: { major: 1, minor: 9999 },
-      builtAgainst: { engineVersion: "2.5.2", engineCommit: "fc0333c3fe978cda5e0b919bd6faec985901704e" } }, /capabilityApi\.minor 9999/);
+      builtAgainst: { engineVersion: "2.5.4", engineCommit: "1d64edd2b2a1d78143671fb9532148bdf0076de1" } }, /capabilityApi\.minor 9999/);
   });
-  check("an engine.min below the 2.5.2 floor warns", () => {
+  check("an engine.min below the 2.5.4 floor warns", () => {
     const manifest = JSON.parse(readFileSync(join(templates, "agent-package/manifest.json"), "utf8"));
     accepted([fixture("old-min", { ...manifest, engine: { min: "2.3.0", maxExclusive: "4.0.0" } })], /warn\s+engine\.min 2\.3\.0/);
   });
@@ -185,9 +206,9 @@ try {
     accepted([fixture("story", { storyVersion: 1, flags: [], directions: [], events: [], cutscenes: [] })], /ok\s+story script/);
     rejected({ storyVersion: 1, flags: [{ id: "Bad Id", kind: "bool", initial: false }] }, /story script/);
   });
-  check("a chat settings profile with 2.5.2 fields passes; an unknown setting fails", () => {
+  check("a chat settings profile with current fields passes; an unknown setting fails", () => {
     accepted([fixture("profile", { type: "marinara_chat_settings_profile", version: 1,
-      data: { name: "Night", mode: "roleplay", settings: { personaId: null, lorebookIds: ["a"] } } })], /ok\s+settings profile settings/);
+      data: { name: "Night", mode: "roleplay", settings: { personaId: null, lorebookIds: ["a"], presetVariables: { presetId: "p", choices: { tone: ["dry"] } } } } })], /ok\s+settings profile settings/);
     rejected({ type: "marinara_chat_settings_profile", version: 1,
       data: { name: "Night", mode: "roleplay", settings: { invented: true } } }, /settings profile settings/);
   });

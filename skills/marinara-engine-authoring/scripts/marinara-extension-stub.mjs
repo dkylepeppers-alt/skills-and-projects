@@ -1,6 +1,6 @@
 /**
  * An offline stand-in for the `marinara` global that Personal/External Extensions receive,
- * modelled on Engine v2.5.2 `docs/extending/writing-personal-extensions.md` (Browser API
+ * modelled on Engine v2.5.4 `docs/extending/writing-personal-extensions.md` (Browser API
  * version 6) and the Server Extension quickstart. Use it to unit-test extension logic in
  * Node without importing and approving the code in Marinara. Needs no Engine checkout.
  *
@@ -28,7 +28,7 @@ const KINDS = new Set(["button", "menu-item", "panel", "command"]);
 const SURFACES = new Set(["top-bar", "chats", "bots", "characters", "personas", "lorebooks", "presets", "connections", "agents", "settings"]);
 const POSITIONS = new Set(["header", "before-content", "after-content"]);
 const ELEMENT_KINDS = new Set(["heading", "text", "pre", "button", "input", "select", "toggle", "slider", "color", "spacer"]);
-/** PERSONAL_EXTENSION_UI_LIMITS in Engine v2.5.2 `packages/shared/src/types/personal-extension.ts`. */
+/** PERSONAL_EXTENSION_UI_LIMITS in Engine v2.5.4 `packages/shared/src/types/personal-extension.ts`. */
 const LIMITS = {
   contributionsPerExtension: 24,
   panelElements: 60,

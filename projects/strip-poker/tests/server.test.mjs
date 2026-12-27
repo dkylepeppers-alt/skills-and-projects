@@ -150,6 +150,19 @@ describe("starting clothes", () => {
     assert.deepEqual(start.botCharacterIds, ["b"]);
     assert.deepEqual(start.config.clothing.b, ["black heels", "red dress"]);
   });
+  test("any one stated age under 18 keeps a card from the table, whichever field gives it", async () => {
+    for (const c of [
+      { age: 30, extensions: { appearance: "c has red hair", age: 15 } },
+      { age: 15, extensions: { appearance: "c has red hair", age: 30 } },
+      { extensions: { appearance: "c has red hair", age: "" }, age: 16 },
+      { age: 30, description: "c is a sailor.\nAge: 16" },
+      { age: "sixteen" },
+    ]) {
+      const { command } = await host({ cards: { c } });
+      const start = await command.startConfig({ chatId: "chat", botCharacterIds: ["b", "c"], humanSeatId: "a" });
+      assert.deepEqual(start.botCharacterIds, ["b"], JSON.stringify(c));
+    }
+  });
 });
 
 describe("after a hand", () => {
@@ -246,6 +259,14 @@ describe("after a hand", () => {
       younger("age 16 in this story"),
       younger("16 years of age"),
       younger("a girl who just turned 15"),
+      younger("a girl who just turned fifteen"),
+      younger("a 16-yo"),
+      younger("a 16-y/o"),
+      younger("sixteen years of age"),
+      younger("aged sixteen"),
+      younger("she is sixteen"),
+      younger("she is only 16."),
+      { ...adults, b: { age: 30, extensions: { appearance: "b has red hair", age: "" } }, c: { age: 25, extensions: { age: 15 } } },
       { ...adults, b: { age: 30, extensions: { appearance: "b has red hair", age: 15 } } },
       { ...adults, b: { age: 30, extensions: { appearance: "b has red hair", profile: { age: 15 } } } },
       { ...adults, b: { description: "b's notes say she is an adult.", scenario: "Age: 30" } },

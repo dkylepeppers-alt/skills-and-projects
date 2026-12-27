@@ -176,7 +176,15 @@ function playerOf(row: CardRow): Player & { minor: boolean; adult: boolean } {
     about: about.join("\n").slice(0, 2500),
     looks: (appearance || text(card.description)).replace(/\s+/g, " ").slice(0, 350),
     avatarPath: row.avatarPath ?? null,
-    minor: (age !== null && age < ADULT_AGE) || wordAgeUnder18(extensions.age) || wordAgeUnder18(card.age),
+    // Any one stated age under 18 blocks the seat: both age fields, each on its own, and every labelled age in the text.
+    minor:
+      [
+        age,
+        ...[extensions.age, card.age].map((value) => (text(String(value ?? "")) ? statedAge(`age: ${value}`) : null)),
+        ...[...about.join("\n").matchAll(/\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4})\b/gi)].map((match) => Number(match[1])),
+      ].some((value) => value !== null && value < ADULT_AGE) ||
+      wordAgeUnder18(extensions.age) ||
+      wordAgeUnder18(card.age),
     // For the picture only, and failing closed: see provenAdult. It reads every text in the card, not just `about`.
     adult: provenAdult(
       [extensions.age, card.age],

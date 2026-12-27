@@ -170,15 +170,26 @@ export const MINOR_HINT = new RegExp(
   "i",
 );
 
-/** Every number the text gives as an age, labelled ("Age: 27", "age 27") or in prose ("a 27-year-old", "aged 27"). */
+/** One age, in digits or as a word under 18. Every age pattern uses it, so the two forms can't drift apart. */
+const AGE = String.raw`(\d{1,3}|${UNDER_18_WORDS})`;
+const AGE_PATTERNS = [
+  String.raw`\bage\b["'*\s]*[:=\-–]?["'*\s]*${AGE}\b`,
+  String.raw`\b${AGE}[\s-]*(?:years?|yrs?)[\s-]*(?:old|of age)\b`,
+  String.raw`\b${AGE}[\s-]*y\/?o\b`,
+  String.raw`\b(?:aged|turned|turning) ${AGE}\b`,
+  // "she is sixteen", "only 16." — digits only at the end of a phrase, so "only 2 drinks" is not an age.
+  String.raw`\b(?:is|was|only|just|barely) (?:(${UNDER_18_WORDS})\b|(\d{1,3})(?=\s*(?:[.,;:!?)]|$|\band\b)))`,
+];
+const wordAge = (word: string) => UNDER_18_WORDS.split("|").indexOf(word.toLowerCase()) + 1;
+
+/** Every age the text gives, labelled ("Age: 27", "age 27") or in prose ("a 27-year-old", "turned sixteen"). */
 export function agesIn(text: string): number[] {
-  const patterns = [
-    /\bage\b["'*\s]*[:=\-–]?["'*\s]*(\d{1,4})\b/gi,
-    /\b(\d{1,4})[\s-]*(?:years?|yrs?)[\s-]*(?:old|of age)\b/gi,
-    /\b(\d{1,4})\s*y\/?o\b/gi,
-    /\b(?:aged|turned|turning) (\d{1,4})\b/gi,
-  ];
-  return patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => Number(match[1])));
+  return AGE_PATTERNS.flatMap((pattern) =>
+    [...text.matchAll(new RegExp(pattern, "gim"))].map((match) => {
+      const token = match[1] ?? match[2] ?? "";
+      return /^\d+$/.test(token) ? Number(token) : wordAge(token);
+    }),
+  );
 }
 
 /**

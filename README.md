@@ -17,6 +17,7 @@ Intended GitHub home: `dkylepeppers-alt/skills-and-projects` (private).
 | `projects/gallery-illustrator/` | Custom Agent, pool extension and local Engine patch that let the Illustrator pick up to ten tagged gallery references (face, body, outfit, location) for Seedream |
 | [Meridian](projects/meridian/) | Hex wargame simulator, standalone HTML and Marinara extension |
 | `projects/command-x/` | Command-X extension and lorebook: command sets per recipient, private whisper delivery, and an active-effects record kept in a chat-owned lorebook |
+| [Strip Poker](projects/strip-poker/) | Marinara agent package made from Poker: clothing covers bets, with the table's reactions and a picture after each hand |
 | `projects/modern-life-sim-cheats/` | Personal Cheats module and patch script for an installed Modern Life Sim |
 | `projects/nativity-barn/` | Timber-framed miniature nativity barn; complete, versioned V7 workshop release with CAD, construction plans, patterns, and source |
 | `scripts/` | Repository validation and initial GitHub publishing |

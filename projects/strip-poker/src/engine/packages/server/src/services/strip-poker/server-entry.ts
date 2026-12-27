@@ -258,8 +258,8 @@ export async function activate({ app, api }: ActivationContext) {
     const players = await playersIn(chat);
     const looks = new Map([...players].map(([id, player]) => [id, player.looks]));
     const { prompt, negativePrompt } = picturePrompt(outcome, looks, await pictureStyle(metadata).catch(() => ({})));
+    // Every seat with an avatar, the persona's included, in table order.
     const avatars = outcome.table
-      .filter((seat) => chat.characterIds.includes(seat.seatId))
       .flatMap((seat) => players.get(seat.seatId)?.avatarPath ?? [])
       .slice(0, MAX_REFERENCES);
     const referenceImages = (await Promise.all(avatars.map((url) => api.media.read(url).catch(() => null)))).flatMap(

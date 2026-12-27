@@ -28,7 +28,7 @@ Start the Engine, open a Conversation chat and type `/strippoker`, or write "let
 
 - The script checks every file against the manifest first, and stops if one differs or if the Engine is running. If your
   Engine isn't on port 7860, add `--port <port>`.
-- It copies the package to `capability-packages/versions/strip-poker/1.0.0/` and lists it in
+- It copies the package to `capability-packages/versions/strip-poker/1.1.0/` and lists it in
   `capability-packages/installed.json`. The old list is kept as `installed.json.before-strip-poker-<time>`.
 - Strip Poker goes first in that list. The Engine opens the first game whose name is in a message, and "strip poker" also
   contains "poker".
@@ -60,8 +60,9 @@ value wins.
 
 **After each hand** the outcome is posted in the chat, the characters react knowing what everyone still wears, and a picture
 of the table is attached to the outcome message. The picture uses the connection of the chat's Illustrator agent, or else
-the default image connection, with up to four characters' avatars as references. If it fails, the reason goes in the Engine's
-log and the game carries on. Anyone whose remaining clothes don't cover them is drawn wrapped in a blanket.
+the default image connection, with up to four players' avatars as references, the persona's included. If it fails, the reason goes in the Engine's
+log and the game carries on. The picture shows
+exactly what each player still has on; a player with nothing left is drawn wearing nothing.
 
 A character whose card gives an age under 18 can't be seated.
 

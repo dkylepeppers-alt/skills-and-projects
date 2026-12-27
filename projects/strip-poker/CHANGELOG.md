@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 — 2026-12-27
+
+- The persona's avatar now goes with the picture's references, like the characters' avatars (up to four in all).
+- The picture shows exactly what each player still wears. The blanket and the nudity terms in the negative prompt are
+  gone; characters whose card gives an age under 18 still can't be seated.
+
 ## 1.0.0 — 2026-12-27
 
 First release, from Poker 1.0.10 (Marinara-Agents `e54e4ac4`), built against Engine staging `1739d86442`.

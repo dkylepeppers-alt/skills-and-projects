@@ -200,29 +200,30 @@ describe("after a hand", () => {
     assert.match(prompt[1].content, /- c: shirt and skirt/);
     assert.match(prompt[1].content, /- a: coat/);
   });
-  test("the picture is made with avatars for reference and hung on the outcome message", async () => {
+  test("the picture is made with everyone's avatar, the persona's included, and hung on the outcome message", async () => {
     const engine = await host();
     engine.finishHand(NO_CHIPS, "b>a>c");
     assert.deepEqual(await posted(engine), { picture: "ready" });
     const { payload } = engine.calls.requests.find((call) => call.url === "/api/characters/avatar-generation");
     assert.equal(payload.connectionId, "pictures");
-    assert.equal(payload.referenceImages.length, 2);
-    assert.match(payload.promptOverrides[0].prompt, /a, an adult: a has red hair; wearing shirt and jeans/);
-    assert.match(payload.promptOverrides[0].prompt, /b, an adult.*wearing boots and blue dress/);
+    assert.equal(payload.referenceImages.length, 3);
+    assert.match(payload.promptOverrides[0].prompt, /a, an adult: a has red hair; wearing only shirt and jeans/);
+    assert.match(payload.promptOverrides[0].prompt, /b, an adult.*wearing only boots and blue dress/);
     const patch = engine.calls.requests.find((call) => call.method === "PATCH");
     assert.equal(patch.url, "/api/chats/chat/messages/m1/extra");
     assert.equal(patch.payload.attachments[0].url, "/api/gallery/file/chat/table.png");
     assert.equal(patch.payload.attachments[0].galleryId, "g1");
   });
-  test("someone whose clothes no longer cover them is drawn wrapped in a blanket", async () => {
+  test("the picture shows exactly what is left on, with no blanket and no nudity guard", async () => {
     const engine = await host();
     engine.finishHand({ ...NO_CHIPS, clothing: { ...NO_CHIPS.clothing, a: ["shirt", "jeans"], c: ["dress", "bra"] } }, "b>a>c");
     await posted(engine);
     const { payload } = engine.calls.requests.find((call) => call.url === "/api/characters/avatar-generation");
     const line = (name) => payload.promptOverrides[0].prompt.split("\n").find((row) => row.startsWith(`- ${name},`));
-    assert.match(line("a"), /wrapped from the shoulders down in a large thick blanket$/);
-    assert.match(line("c"), /wrapped from the shoulders down in a large thick blanket$/);
-    assert.match(payload.promptOverrides[0].negativePrompt, /nudity/);
+    assert.doesNotMatch(payload.promptOverrides[0].prompt, /blanket|fully covered/);
+    assert.doesNotMatch(payload.promptOverrides[0].negativePrompt, /nudity|nude|topless|nsfw/);
+    assert.match(payload.promptOverrides[0].negativePrompt, /child, teenager/);
+    for (const name of ["a", "c"]) assert.match(line(name), /wearing (only .+|nothing at all)$/);
   });
   test("the Illustrator's connection comes first, then the chat's, then the default", async () => {
     const connections = ["one", "two", "three", "default"].map((id) => ({

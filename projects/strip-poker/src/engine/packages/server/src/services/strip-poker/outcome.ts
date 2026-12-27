@@ -1,6 +1,5 @@
 // What the chat hears and sees after a hand: the outcome's text, the characters' reactions and the table's picture.
 // Text in, text out; server-entry.ts does the reading, the model calls and the posting.
-import { coversBody } from "../../../../shared/src/features/turn-games/strip-poker/clothing.js";
 import type { StripHandOutcome } from "../../../../shared/src/features/turn-games/strip-poker/types.js";
 
 export interface Player {
@@ -102,17 +101,17 @@ export function readReactions(parsed: unknown, players: readonly Player[]): Arra
 const words = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
 /**
- * The picture's prompt. It shows what each player still wears; anyone whose remaining clothes no longer cover them has
- * a blanket round them, so the picture is never a nude.
+ * The picture's prompt. It shows what each player still wears, and nothing more: someone with no clothes left is drawn
+ * wearing nothing.
  */
 export function picturePrompt(outcome: StripHandOutcome, looks: ReadonlyMap<string, string>, style: StyleProfile) {
   const people = outcome.table.map((seat) => {
     const noList = !seat.wearing.length && !seat.lost.length;
     const wearing = noList
       ? "wearing casual clothes"
-      : coversBody(seat.wearing)
-        ? `wearing ${list(seat.wearing)}`
-        : "wrapped from the shoulders down in a large thick blanket";
+      : seat.wearing.length
+        ? `wearing only ${list(seat.wearing)}`
+        : "wearing nothing at all";
     const appearance = looks.get(seat.seatId);
     return `- ${seat.name}, an adult${appearance ? `: ${appearance}` : ""}; ${wearing}${seat.out ? "; out of the game, watching" : ""}`;
   });
@@ -125,12 +124,12 @@ export function picturePrompt(outcome: StripHandOutcome, looks: ReadonlyMap<stri
       ...people,
       ...(lost.length ? [`Folded on a chair beside the table: ${list(lost)}.`] : []),
       `${list(winners)} ${winners.length > 1 ? "have" : "has"} just won the hand and ${winners.length > 1 ? "look" : "looks"} pleased; the others laugh, groan or shake their heads.`,
-      "Each person appears once and matches their reference picture's face and hair where one is given, but wears only what is listed here. Friendly, comic mood, everyone fully covered by clothes or blanket.",
+      "Each person appears once and matches their reference picture's face and hair where one is given, but wears only what is listed here. Friendly, comic mood.",
     ]
       .filter(Boolean)
       .join("\n"),
     negativePrompt: [
-      "nudity, nude, topless, bare chest, exposed breasts, nipples, genitals, nsfw, sexual pose, lingerie, child, teenager, duplicate person, extra people, text, watermark",
+      "child, teenager, duplicate person, extra people, text, watermark",
       words(style.negativeTags),
     ]
       .filter(Boolean)

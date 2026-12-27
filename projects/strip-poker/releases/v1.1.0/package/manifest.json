@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "capabilityApi": {
+    "major": 1,
+    "minor": 878
+  },
+  "builtAgainst": {
+    "engineVersion": "2.5.4",
+    "engineCommit": "1739d86442ca355ae2bca09c5f513cc4a48c1728"
+  },
+  "id": "strip-poker",
+  "name": "Strip Poker",
+  "version": "1.1.0",
+  "description": "Play Texas Hold'em with Conversation characters, with clothing as a stake. Install to use /strippoker manually in any Conversation chat. Add under Chat Settings → Agents → Commands only to let characters initiate it.",
+  "engine": {
+    "min": "2.3.0",
+    "maxExclusive": "4.0.0"
+  },
+  "kind": [
+    "agent",
+    "turn-game"
+  ],
+  "entrypoints": {
+    "agents": "agents.json",
+    "server": "server.mjs",
+    "phoneServer": "phone-server.js",
+    "client": "client.js"
+  },
+  "contributions": {
+    "slots": [
+      "conversation-surface"
+    ],
+    "conversationGame": {
+      "command": "/strippoker",
+      "aliases": [
+        "strip poker",
+        "strip hold'em",
+        "strip texas hold'em"
+      ],
+      "playerLabel": "Table game"
+    }
+  },
+  "files": [
+    {
+      "path": "agents.json",
+      "sha256": "41fd65216fa10f5b5039715b44887ce85618d80830197b58a638420debb16f7e",
+      "bytes": 618
+    },
+    {
+      "path": "server.mjs",
+      "sha256": "86e45c3056aa7b27b2eb9fed3cf63beef2dee036c293212b4d4a1d3c88aa0754",
+      "bytes": 44662
+    },
+    {
+      "path": "phone-server.js",
+      "sha256": "01e3c879929c71763130471fa740e521117a1eea876cc0eaf7891029ab5ce7a7",
+      "bytes": 501751
+    },
+    {
+      "path": "client.js",
+      "sha256": "b152ecfa00f91a6272264395f836872ac64e7803d18411bae399b8eaeb946887",
+      "bytes": 44363
+    }
+  ],
+  "permissions": [
+    "agent-runtime",
+    "chat-read",
+    "chat-write",
+    "routes",
+    "storage",
+    "ui"
+  ],
+  "restartRequired": true
+}

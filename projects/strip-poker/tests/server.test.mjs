@@ -207,22 +207,36 @@ describe("after a hand", () => {
     const { payload } = engine.calls.requests.find((call) => call.url === "/api/characters/avatar-generation");
     assert.equal(payload.connectionId, "pictures");
     assert.equal(payload.referenceImages.length, 3);
-    assert.match(payload.promptOverrides[0].prompt, /a, an adult: a has red hair; wearing only shirt and jeans/);
-    assert.match(payload.promptOverrides[0].prompt, /b, an adult.*wearing only boots and blue dress/);
+    assert.match(payload.promptOverrides[0].prompt, /a, an adult: a has red hair; wearing shirt and jeans/);
+    assert.match(payload.promptOverrides[0].prompt, /b, an adult.*wearing boots and blue dress/);
     const patch = engine.calls.requests.find((call) => call.method === "PATCH");
     assert.equal(patch.url, "/api/chats/chat/messages/m1/extra");
     assert.equal(patch.payload.attachments[0].url, "/api/gallery/file/chat/table.png");
     assert.equal(patch.payload.attachments[0].galleryId, "g1");
   });
-  test("the picture shows exactly what is left on, with no blanket and no nudity guard", async () => {
-    const engine = await host();
-    engine.finishHand({ ...NO_CHIPS, clothing: { ...NO_CHIPS.clothing, a: ["shirt", "jeans"], c: ["dress", "bra"] } }, "b>a>c");
+  const STRIPPED = { ...NO_CHIPS, clothing: { ...NO_CHIPS.clothing, a: ["shirt", "jeans"], c: ["dress", "bra"] } };
+  const adults = { a: { age: 30 }, b: { age: 41 }, c: { age: 25 } };
+  const drawn = async (cards) => {
+    const engine = await host({ cards });
+    engine.finishHand(STRIPPED, "b>a>c");
     await posted(engine);
     const { payload } = engine.calls.requests.find((call) => call.url === "/api/characters/avatar-generation");
-    const line = (name) => payload.promptOverrides[0].prompt.split("\n").find((row) => row.startsWith(`- ${name},`));
-    assert.doesNotMatch(payload.promptOverrides[0].prompt, /blanket|fully covered/);
-    assert.doesNotMatch(payload.promptOverrides[0].negativePrompt, /nudity|nude|topless|nsfw/);
-    assert.match(payload.promptOverrides[0].negativePrompt, /child, teenager/);
+    const { prompt, negativePrompt } = payload.promptOverrides[0];
+    return { prompt, negativePrompt, line: (name) => prompt.split("\n").find((row) => row.startsWith(`- ${name},`)) };
+  };
+  test("without a stated adult age for every seat, the picture keeps the blanket and the nudity guard", async () => {
+    for (const cards of [{}, { ...adults, b: {} }, { ...adults, c: { age: 25, description: "c is a high school student." } }]) {
+      const { line, negativePrompt } = await drawn(cards);
+      assert.match(line("a"), /wrapped from the shoulders down in a large thick blanket$/);
+      assert.match(line("c"), /wrapped from the shoulders down in a large thick blanket$/);
+      assert.match(negativePrompt, /nudity/);
+    }
+  });
+  test("when every seat states an adult age, the picture shows exactly what is left on", async () => {
+    const { prompt, negativePrompt, line } = await drawn(adults);
+    assert.doesNotMatch(prompt, /blanket|fully covered/);
+    assert.doesNotMatch(negativePrompt, /nudity|nude|topless|nsfw/);
+    assert.match(negativePrompt, /child, teenager/);
     for (const name of ["a", "c"]) assert.match(line(name), /wearing (only .+|nothing at all)$/);
   });
   test("the Illustrator's connection comes first, then the chat's, then the default", async () => {

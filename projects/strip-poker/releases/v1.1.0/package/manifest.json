@@ -6,7 +6,7 @@
   },
   "builtAgainst": {
     "engineVersion": "2.5.4",
-    "engineCommit": "1739d86442ca355ae2bca09c5f513cc4a48c1728"
+    "engineCommit": "c90ec3280ce0cabc0ad9ac026cae510c43dbc0fe"
   },
   "id": "strip-poker",
   "name": "Strip Poker",
@@ -48,13 +48,13 @@
     },
     {
       "path": "server.mjs",
-      "sha256": "86e45c3056aa7b27b2eb9fed3cf63beef2dee036c293212b4d4a1d3c88aa0754",
-      "bytes": 44662
+      "sha256": "8b6b15641eefe2db15ca56b3b0b655934db6a6f9468a74e4f48a9b63a44432d3",
+      "bytes": 45469
     },
     {
       "path": "phone-server.js",
-      "sha256": "01e3c879929c71763130471fa740e521117a1eea876cc0eaf7891029ab5ce7a7",
-      "bytes": 501751
+      "sha256": "7a8a609556c924023521ebf13277616614f88b58e8c5a60c1d5b23e7fd5c065b",
+      "bytes": 502564
     },
     {
       "path": "client.js",

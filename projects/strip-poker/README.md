@@ -61,8 +61,10 @@ value wins.
 **After each hand** the outcome is posted in the chat, the characters react knowing what everyone still wears, and a picture
 of the table is attached to the outcome message. The picture uses the connection of the chat's Illustrator agent, or else
 the default image connection, with up to four players' avatars as references, the persona's included. If it fails, the reason goes in the Engine's
-log and the game carries on. The picture shows
-exactly what each player still has on; a player with nothing left is drawn wearing nothing.
+log and the game carries on. When every player's card,
+the persona's included, states an age of 18 or over, the picture shows exactly what each player still has on. If any
+card has no age, an unreadable one, or words that point younger, that picture keeps 1.0.0's guard: a blanket for
+anyone whose clothes don't cover them, and nudity in the negative prompt.
 
 A character whose card gives an age under 18 can't be seated.
 

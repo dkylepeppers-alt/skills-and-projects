@@ -1,5 +1,6 @@
 // What the chat hears and sees after a hand: the outcome's text, the characters' reactions and the table's picture.
 // Text in, text out; server-entry.ts does the reading, the model calls and the posting.
+import { coversBody } from "../../../../shared/src/features/turn-games/strip-poker/clothing.js";
 import type { StripHandOutcome } from "../../../../shared/src/features/turn-games/strip-poker/types.js";
 
 export interface Player {
@@ -101,17 +102,29 @@ export function readReactions(parsed: unknown, players: readonly Player[]): Arra
 const words = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
 /**
- * The picture's prompt. It shows what each player still wears, and nothing more: someone with no clothes left is drawn
- * wearing nothing.
+ * The picture's prompt. It shows what each player still wears.
+ *
+ * `uncovered` is true only when every seat's card states an age of 18 or over (server-entry.ts decides). Then the
+ * picture shows exactly what is left on, nothing at all included. Otherwise the 1.0.0 guard holds: anyone whose
+ * remaining clothes no longer cover them has a blanket round them, and the negative prompt rules out nudity.
  */
-export function picturePrompt(outcome: StripHandOutcome, looks: ReadonlyMap<string, string>, style: StyleProfile) {
+export function picturePrompt(
+  outcome: StripHandOutcome,
+  looks: ReadonlyMap<string, string>,
+  style: StyleProfile,
+  uncovered = false,
+) {
   const people = outcome.table.map((seat) => {
     const noList = !seat.wearing.length && !seat.lost.length;
     const wearing = noList
       ? "wearing casual clothes"
-      : seat.wearing.length
-        ? `wearing only ${list(seat.wearing)}`
-        : "wearing nothing at all";
+      : uncovered
+        ? seat.wearing.length
+          ? `wearing only ${list(seat.wearing)}`
+          : "wearing nothing at all"
+        : coversBody(seat.wearing)
+          ? `wearing ${list(seat.wearing)}`
+          : "wrapped from the shoulders down in a large thick blanket";
     const appearance = looks.get(seat.seatId);
     return `- ${seat.name}, an adult${appearance ? `: ${appearance}` : ""}; ${wearing}${seat.out ? "; out of the game, watching" : ""}`;
   });
@@ -124,12 +137,14 @@ export function picturePrompt(outcome: StripHandOutcome, looks: ReadonlyMap<stri
       ...people,
       ...(lost.length ? [`Folded on a chair beside the table: ${list(lost)}.`] : []),
       `${list(winners)} ${winners.length > 1 ? "have" : "has"} just won the hand and ${winners.length > 1 ? "look" : "looks"} pleased; the others laugh, groan or shake their heads.`,
-      "Each person appears once and matches their reference picture's face and hair where one is given, but wears only what is listed here. Friendly, comic mood.",
+      `Each person appears once and matches their reference picture's face and hair where one is given, but wears only what is listed here. Friendly, comic mood${uncovered ? "." : ", everyone fully covered by clothes or blanket."}`,
     ]
       .filter(Boolean)
       .join("\n"),
     negativePrompt: [
-      "child, teenager, duplicate person, extra people, text, watermark",
+      uncovered
+        ? "child, teenager, duplicate person, extra people, text, watermark"
+        : "nudity, nude, topless, bare chest, exposed breasts, nipples, genitals, nsfw, sexual pose, lingerie, child, teenager, duplicate person, extra people, text, watermark",
       words(style.negativeTags),
     ]
       .filter(Boolean)
@@ -141,6 +156,10 @@ export function picturePrompt(outcome: StripHandOutcome, looks: ReadonlyMap<stri
  * The age a card states, or null. A labelled age ("Age: 27") wins over one in the prose ("a 27-year-old"), which may be
  * about someone else.
  */
+/** Words in a card that point to someone under 18. Any of them keeps that player's picture covered. */
+export const MINOR_HINT =
+  /\b(child|children|kid|kids|teen|teens|teenager|teenaged|adolescent|minor|underage|juvenile|preteen|loli|shota|schoolgirl|schoolboy|high[\s-]?school(?:er)?|middle[\s-]?school(?:er)?|elementary school|grade[\s-]?schooler|freshman in high school|\d{1,2}(?:th|st|nd|rd) grader)\b/i;
+
 export function statedAge(text: string): number | null {
   const labelled = /\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4})\b/i.exec(text);
   const prose = /\b(\d{1,4})[\s-]*(?:years?[\s-]*old|y\/?o\b)/i.exec(text) ?? /\baged (\d{1,4})\b/i.exec(text);

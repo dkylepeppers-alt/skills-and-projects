@@ -15,6 +15,7 @@ import {
   reactionMessages,
   readReactions,
   statedAge,
+  MINOR_HINT,
   type Player,
   type StyleProfile,
 } from "./outcome.js";
@@ -148,7 +149,7 @@ function base64Of(bytes: Uint8Array): string {
 /** The human's seat, as the Engine names it. */
 const humanSeatOf = (chat: ChatRecord) => chat.personaId || "human";
 
-function playerOf(row: CardRow): Player & { minor: boolean } {
+function playerOf(row: CardRow): Player & { minor: boolean; adult: boolean } {
   const card = record(row.data);
   const extensions = record(card.extensions);
   const appearance = text(extensions.appearance) || text(card.appearance);
@@ -162,6 +163,8 @@ function playerOf(row: CardRow): Player & { minor: boolean } {
     looks: (appearance || text(card.description)).replace(/\s+/g, " ").slice(0, 350),
     avatarPath: row.avatarPath ?? null,
     minor: age !== null && age < ADULT_AGE,
+    // Fails closed: only a stated age of 18 or over, with nothing in the card pointing younger, counts as adult.
+    adult: age !== null && age >= ADULT_AGE && !MINOR_HINT.test(about.join("\n")),
   };
 }
 
@@ -257,7 +260,14 @@ export async function activate({ app, api }: ActivationContext) {
 
     const players = await playersIn(chat);
     const looks = new Map([...players].map(([id, player]) => [id, player.looks]));
-    const { prompt, negativePrompt } = picturePrompt(outcome, looks, await pictureStyle(metadata).catch(() => ({})));
+    // Uncovered only when every seat, the persona's included, is a card that states an adult age.
+    const uncovered = outcome.table.every((seat) => players.get(seat.seatId)?.adult === true);
+    const { prompt, negativePrompt } = picturePrompt(
+      outcome,
+      looks,
+      await pictureStyle(metadata).catch(() => ({})),
+      uncovered,
+    );
     // Every seat with an avatar, the persona's included, in table order.
     const avatars = outcome.table
       .flatMap((seat) => players.get(seat.seatId)?.avatarPath ?? [])

@@ -102,17 +102,29 @@ export function readReactions(parsed: unknown, players: readonly Player[]): Arra
 const words = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
 /**
- * The picture's prompt. It shows what each player still wears; anyone whose remaining clothes no longer cover them has
- * a blanket round them, so the picture is never a nude.
+ * The picture's prompt. It shows what each player still wears.
+ *
+ * `uncovered` is true only when every seat's card states an age of 18 or over (server-entry.ts decides). Then the
+ * picture shows exactly what is left on, nothing at all included. Otherwise the 1.0.0 guard holds: anyone whose
+ * remaining clothes no longer cover them has a blanket round them, and the negative prompt rules out nudity.
  */
-export function picturePrompt(outcome: StripHandOutcome, looks: ReadonlyMap<string, string>, style: StyleProfile) {
+export function picturePrompt(
+  outcome: StripHandOutcome,
+  looks: ReadonlyMap<string, string>,
+  style: StyleProfile,
+  uncovered = false,
+) {
   const people = outcome.table.map((seat) => {
     const noList = !seat.wearing.length && !seat.lost.length;
     const wearing = noList
       ? "wearing casual clothes"
-      : coversBody(seat.wearing)
-        ? `wearing ${list(seat.wearing)}`
-        : "wrapped from the shoulders down in a large thick blanket";
+      : uncovered
+        ? seat.wearing.length
+          ? `wearing only ${list(seat.wearing)}`
+          : "wearing nothing at all"
+        : coversBody(seat.wearing)
+          ? `wearing ${list(seat.wearing)}`
+          : "wrapped from the shoulders down in a large thick blanket";
     const appearance = looks.get(seat.seatId);
     return `- ${seat.name}, an adult${appearance ? `: ${appearance}` : ""}; ${wearing}${seat.out ? "; out of the game, watching" : ""}`;
   });
@@ -125,17 +137,31 @@ export function picturePrompt(outcome: StripHandOutcome, looks: ReadonlyMap<stri
       ...people,
       ...(lost.length ? [`Folded on a chair beside the table: ${list(lost)}.`] : []),
       `${list(winners)} ${winners.length > 1 ? "have" : "has"} just won the hand and ${winners.length > 1 ? "look" : "looks"} pleased; the others laugh, groan or shake their heads.`,
-      "Each person appears once and matches their reference picture's face and hair where one is given, but wears only what is listed here. Friendly, comic mood, everyone fully covered by clothes or blanket.",
+      `Each person appears once and matches their reference picture's face and hair where one is given, but wears only what is listed here. Friendly, comic mood${uncovered ? "." : ", everyone fully covered by clothes or blanket."}`,
     ]
       .filter(Boolean)
       .join("\n"),
     negativePrompt: [
-      "nudity, nude, topless, bare chest, exposed breasts, nipples, genitals, nsfw, sexual pose, lingerie, child, teenager, duplicate person, extra people, text, watermark",
+      uncovered
+        ? "child, teenager, duplicate person, extra people, text, watermark"
+        : "nudity, nude, topless, bare chest, exposed breasts, nipples, genitals, nsfw, sexual pose, lingerie, child, teenager, duplicate person, extra people, text, watermark",
       words(style.negativeTags),
     ]
       .filter(Boolean)
       .join(", "),
   };
+}
+
+/**
+ * Whether a card may be drawn uncovered: its age field, or an "Age: N" line starting a line of its description or
+ * personality, gives an age, and every age so given is 18 or over.
+ */
+export function provenAdult(ageFields: readonly unknown[], ownText: string): boolean {
+  const ages = [
+    ...ageFields.map((field) => /^\s*(\d{1,3})\b/.exec(String(field ?? ""))?.[1]).filter(Boolean).map(Number),
+    ...[...ownText.matchAll(/^[\s*_-]*age\b["'*\s]*[:=]["'*\s]*(\d{1,3})\b/gim)].map((match) => Number(match[1])),
+  ];
+  return ages.length > 0 && ages.every((age) => age >= 18);
 }
 
 /**

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0 — 2026-12-27
+
+- The persona's avatar goes with the picture's references, like the characters' avatars (up to four in all).
+- When every seat's card states an adult age (its age field, or an "Age: N" line in its description or personality),
+  the picture shows exactly what each still wears, without the blanket or the nudity terms. Otherwise it keeps 1.0.0's
+  covered picture.
+- Players with no Wardrobe outfit are dressed from the recent chat and their card by one model call, else in everyday
+  clothes, so the setup screen is never empty.
+- The board folds down to its header line and scrolls inside a capped height, so the conversation stays in view.
+- Built against Engine staging `c90ec3280c`.
+
 ## 1.0.0 — 2026-12-27
 
 First release, from Poker 1.0.10 (Marinara-Agents `e54e4ac4`), built against Engine staging `1739d86442`.

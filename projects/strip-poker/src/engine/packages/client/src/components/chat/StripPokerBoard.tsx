@@ -5,7 +5,7 @@
 // bar, and a recap after each hand. Cards are pure CSS (no image assets), matching
 // the visual language of ChessBoard / UnoBoard.
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { ChevronDown, ChevronUp, X } from "lucide-react";
 import type { PokerMove, PokerStreet } from "../../../../shared/src/features/turn-games/strip-poker/types";
 import { useChatStore } from "../../stores/chat.store";
 import { useStripPokerGameStore } from "../../stores/strip-poker-game.store";
@@ -223,6 +223,8 @@ export function StripPokerBoard({ chatId }: Props) {
   // every keystroke would snap "1" up to the minimum before "150" can be typed);
   // it is clamped into the legal range only on blur, quick-pick, and submit.
   const [betInput, setBetInput] = useState("0");
+  // Folded down to the header line, so the conversation shows above the board.
+  const [collapsed, setCollapsed] = useState(false);
   // Reset the bet/raise field only when a fresh DECISION POINT arrives (a new
   // hand, a new street, turn passing, or the legal bet/raise window moving) —
   // a stale amount from a prior street could exceed the new maxTo. Keyed off
@@ -276,6 +278,16 @@ export function StripPokerBoard({ chatId }: Props) {
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCollapsed((value) => !value)}
+            className="rounded p-1 text-[var(--muted-foreground)] hover:bg-[var(--muted)] active:scale-90"
+            title={collapsed ? "Show the table" : "Fold the table down"}
+            aria-label={collapsed ? "Show the table" : "Fold the table down"}
+            aria-expanded={!collapsed}
+          >
+            {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
           {view.status === "active" && (
             <span className={isMyTurn ? "font-semibold text-[var(--primary)] animate-pulse" : ""}>
               {isMyTurn ? "Your turn" : `${currentSeat?.displayName ?? "…"} is thinking…`}
@@ -295,6 +307,9 @@ export function StripPokerBoard({ chatId }: Props) {
         </div>
       </div>
 
+      {/* Everything below the header scrolls inside a capped height, so the chat above stays in view. */}
+      {!collapsed && (
+      <div className="max-h-[42dvh] overflow-y-auto overscroll-contain">
       {/* Finished banner + final stacks */}
       {view.status === "finished" && (
         <>
@@ -546,6 +561,8 @@ export function StripPokerBoard({ chatId }: Props) {
             </ul>
           )}
         </div>
+      )}
+      </div>
       )}
     </div>
   );

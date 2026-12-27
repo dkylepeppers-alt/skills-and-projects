@@ -135,14 +135,18 @@ describe("starting clothes", () => {
       "sandals", "green sweater", "denim shorts",
     ]);
   });
-  test("what is not clothing is left out, and no outfit is an empty list", async () => {
-    assert.deepEqual(await itemsOf("A relaxed look with her hair down, smiling."), []);
-    const { seats } = await (await host()).request("GET", "/chat/seats");
-    assert.deepEqual(seats.map(({ seatId, human, name, outfit, items }) => ({ seatId, human, name, outfit, items })), [
-      { seatId: "a", human: true, name: "A", outfit: null, items: [] },
-      { seatId: "b", human: false, name: "B", outfit: null, items: [] },
-      { seatId: "c", human: false, name: "C", outfit: null, items: [] },
-    ]);
+  test("what is not clothing is left out; without a Wardrobe outfit the chat dresses a player, else everyday clothes", async () => {
+    assert.deepEqual(await itemsOf("A relaxed look with her hair down, smiling."), ["shoes", "socks", "t-shirt", "jeans", "underwear"]);
+    const engine = await host({ reactions: { a: ["leather jacket", "jeans"], b: "a red dress and black heels" } });
+    const { seats } = await engine.request("GET", "/chat/seats");
+    const byId = Object.fromEntries(seats.map((seat) => [seat.seatId, seat]));
+    assert.equal(byId.a.outfit, "From the chat");
+    assert.ok(byId.a.items.includes("leather jacket") && byId.a.items.includes("jeans"));
+    assert.equal(byId.b.outfit, "From the chat");
+    assert.ok(byId.b.items.some((item) => /dress/.test(item)));
+    assert.equal(byId.c.outfit, "Everyday clothes");
+    assert.ok(byId.c.items.length >= 4);
+    assert.equal(engine.calls.model.length, 1);
   });
   test("a game a character starts deals everyone in with their outfit; a card under 18 is not seated", async () => {
     const { command } = await host({ outfits: { b: "A red dress and black heels" }, cards: { c: { description: "Age: 16" } } });
@@ -200,13 +204,13 @@ describe("after a hand", () => {
     assert.match(prompt[1].content, /- c: shirt and skirt/);
     assert.match(prompt[1].content, /- a: coat/);
   });
-  test("the picture is made with avatars for reference and hung on the outcome message", async () => {
+  test("the picture is made with everyone's avatar, the persona's included, and hung on the outcome message", async () => {
     const engine = await host();
     engine.finishHand(NO_CHIPS, "b>a>c");
     assert.deepEqual(await posted(engine), { picture: "ready" });
     const { payload } = engine.calls.requests.find((call) => call.url === "/api/characters/avatar-generation");
     assert.equal(payload.connectionId, "pictures");
-    assert.equal(payload.referenceImages.length, 2);
+    assert.equal(payload.referenceImages.length, 3);
     assert.match(payload.promptOverrides[0].prompt, /a, an adult: a has red hair; wearing shirt and jeans/);
     assert.match(payload.promptOverrides[0].prompt, /b, an adult.*wearing boots and blue dress/);
     const patch = engine.calls.requests.find((call) => call.method === "PATCH");
@@ -214,15 +218,39 @@ describe("after a hand", () => {
     assert.equal(patch.payload.attachments[0].url, "/api/gallery/file/chat/table.png");
     assert.equal(patch.payload.attachments[0].galleryId, "g1");
   });
-  test("someone whose clothes no longer cover them is drawn wrapped in a blanket", async () => {
-    const engine = await host();
-    engine.finishHand({ ...NO_CHIPS, clothing: { ...NO_CHIPS.clothing, a: ["shirt", "jeans"], c: ["dress", "bra"] } }, "b>a>c");
+  const STRIPPED = { ...NO_CHIPS, clothing: { ...NO_CHIPS.clothing, a: ["shirt", "jeans"], c: ["dress", "bra"] } };
+  const adults = { a: { age: 30 }, b: { age: 41 }, c: { age: 25 } };
+  const drawn = async (cards) => {
+    const engine = await host({ cards });
+    engine.finishHand(STRIPPED, "b>a>c");
     await posted(engine);
-    const { payload } = engine.calls.requests.find((call) => call.url === "/api/characters/avatar-generation");
-    const line = (name) => payload.promptOverrides[0].prompt.split("\n").find((row) => row.startsWith(`- ${name},`));
-    assert.match(line("a"), /wrapped from the shoulders down in a large thick blanket$/);
-    assert.match(line("c"), /wrapped from the shoulders down in a large thick blanket$/);
-    assert.match(payload.promptOverrides[0].negativePrompt, /nudity/);
+    const request = engine.calls.requests.find((call) => call.url === "/api/characters/avatar-generation");
+    if (!request) return null; // a card under 18 stops the table: no picture at all
+    const { prompt, negativePrompt } = request.payload.promptOverrides[0];
+    return { prompt, negativePrompt, line: (name) => prompt.split("\n").find((row) => row.startsWith(`- ${name},`)) };
+  };
+  test("without a stated adult age for every seat, the picture keeps the blanket and the nudity guard", async () => {
+    for (const cards of [
+      {},
+      { ...adults, b: {} },
+      { ...adults, b: { description: "b looks after her 45-year-old mother." } },
+      { ...adults, b: { age: 16 } },
+      { ...adults, b: { age: 30, description: "b is a sailor.\nAge: 16" } },
+    ]) {
+      const picture = await drawn(cards);
+      if (!picture) continue;
+      const { line, negativePrompt } = picture;
+      assert.match(line("a"), /wrapped from the shoulders down in a large thick blanket$/);
+      assert.match(line("c"), /wrapped from the shoulders down in a large thick blanket$/);
+      assert.match(negativePrompt, /nudity/);
+    }
+  });
+  test("when every seat states an adult age, the picture shows exactly what is left on", async () => {
+    const { prompt, negativePrompt, line } = (await drawn(adults)) ?? assert.fail("no picture");
+    assert.doesNotMatch(prompt, /blanket|fully covered/);
+    assert.doesNotMatch(negativePrompt, /nudity|nude|topless|nsfw/);
+    assert.match(negativePrompt, /child, teenager/);
+    for (const name of ["a", "c"]) assert.match(line(name), /wearing (only .+|nothing at all)$/);
   });
   test("the Illustrator's connection comes first, then the chat's, then the default", async () => {
     const connections = ["one", "two", "three", "default"].map((id) => ({

@@ -17,6 +17,7 @@ import {
   statedAge,
   provenAdult,
   wordAgeUnder18,
+  labelledAges,
   type Player,
   type StyleProfile,
 } from "./outcome.js";
@@ -181,7 +182,7 @@ function playerOf(row: CardRow): Player & { minor: boolean; adult: boolean } {
       [
         age,
         ...[extensions.age, card.age].map((value) => (text(String(value ?? "")) ? statedAge(`age: ${value}`) : null)),
-        ...[...about.join("\n").matchAll(/\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4})\b/gi)].map((match) => Number(match[1])),
+        ...labelledAges([row.id, ...textsIn(card)].join("\n")),
       ].some((value) => value !== null && value < ADULT_AGE) ||
       wordAgeUnder18(extensions.age) ||
       wordAgeUnder18(card.age),

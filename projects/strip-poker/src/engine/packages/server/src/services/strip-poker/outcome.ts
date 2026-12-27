@@ -177,8 +177,8 @@ const AGE_PATTERNS = [
   String.raw`\b${AGE}[\s-]*(?:years?|yrs?)[\s-]*(?:old|of age)\b`,
   String.raw`\b${AGE}[\s-]*y\/?o\b`,
   String.raw`\b(?:aged|turned|turning) ${AGE}\b`,
-  // "she is sixteen", "only 16." — digits only at the end of a phrase, so "only 2 drinks" is not an age.
-  String.raw`\b(?:is|was|only|just|barely) (?:(${UNDER_18_WORDS})\b|(\d{1,3})(?=\s*(?:[.,;:!?)]|$|\band\b)))`,
+  // "she is sixteen", "I'm 16", "she's now only 15", "turns 16". A wrong hit only keeps the blanket on.
+  String.raw`(?:\b(?:am|are|is|was|were|be|turns?)|['’](?:m|s|re))(?:\s+(?:now|only|just|still|barely|almost|nearly))*\s+(?:(${UNDER_18_WORDS})\b|(\d{1,3})\b(?![\s-]*(?:feet|foot|ft|inch|inches|cm|kg|lbs?|pounds|%|percent|times|minutes|hours|days|weeks|months|o'clock|am|pm)\b))`,
 ];
 const wordAge = (word: string) => UNDER_18_WORDS.split("|").indexOf(word.toLowerCase()) + 1;
 
@@ -213,9 +213,22 @@ export function provenAdult(ageFields: readonly unknown[], ownText: string, card
   return !MINOR_HINT.test(cardText);
 }
 
-/** The age an age field gives in words ("sixteen"), if it is under 18. */
+/**
+ * Whether an age field, read loosely, points under 18: a word age ("sixteen", "about sixteen") or any number under 18
+ * in it ("~16", "approx. 16", "16yrs"). Only for blocking a seat; proof of adulthood stays strict (provenAdult).
+ */
 export function wordAgeUnder18(field: unknown): boolean {
-  return typeof field === "string" && new RegExp(String.raw`^\s*(?:${UNDER_18_WORDS})\b`, "i").test(field);
+  if (field === undefined || field === null || typeof field === "object") return false;
+  const value = String(field);
+  if (new RegExp(String.raw`\b(?:${UNDER_18_WORDS})\b`, "i").test(value)) return true;
+  return [...value.matchAll(/\d{1,3}/g)].some((match) => Number(match[0]) < 18);
+}
+
+/** Labelled ages in the text ("Age: 16", "Age: sixteen"), as numbers. */
+export function labelledAges(text: string): number[] {
+  return [...text.matchAll(new RegExp(String.raw`\bage\b["'*\s]*[:=]["'*\s]*(\d{1,4}|${UNDER_18_WORDS})\b`, "gi"))].map(
+    (match) => (/^\d+$/.test(match[1]!) ? Number(match[1]) : wordAge(match[1]!)),
+  );
 }
 
 /** Wear that may show more than ordinary clothes. In a guarded picture any of it means the blanket. */

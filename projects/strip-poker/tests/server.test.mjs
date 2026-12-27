@@ -157,6 +157,12 @@ describe("starting clothes", () => {
       { extensions: { appearance: "c has red hair", age: "" }, age: 16 },
       { age: 30, description: "c is a sailor.\nAge: 16" },
       { age: "sixteen" },
+      { age: "about sixteen" },
+      { age: "~16" },
+      { age: "approx. 16" },
+      { age: "16yrs" },
+      { age: 30, description: "c is a sailor.\nAge: sixteen" },
+      { age: 30, scenario: "Age: 15" },
     ]) {
       const { command } = await host({ cards: { c } });
       const start = await command.startConfig({ chatId: "chat", botCharacterIds: ["b", "c"], humanSeatId: "a" });
@@ -266,6 +272,9 @@ describe("after a hand", () => {
       younger("aged sixteen"),
       younger("she is sixteen"),
       younger("she is only 16."),
+      younger("I'm 16 and bored"),
+      younger("she’s now 15"),
+      younger("she turns sixteen soon"),
       { ...adults, b: { age: 30, extensions: { appearance: "b has red hair", age: "" } }, c: { age: 25, extensions: { age: 15 } } },
       { ...adults, b: { age: 30, extensions: { appearance: "b has red hair", age: 15 } } },
       { ...adults, b: { age: 30, extensions: { appearance: "b has red hair", profile: { age: 15 } } } },

@@ -353,7 +353,6 @@ export function StripPokerBoard({ chatId }: Props) {
             >
               <div className="flex items-center gap-1 text-xs font-medium text-[var(--foreground)]">
                 <span className="truncate">{seat.displayName}</span>
-                {isYou && <span className="text-[0.6rem] font-semibold text-[var(--muted-foreground)]">(you)</span>}
                 {seat.isButton && (
                   <span
                     className="rounded-full bg-[var(--foreground)]/10 px-1 text-[0.6rem] font-bold text-[var(--foreground)]"

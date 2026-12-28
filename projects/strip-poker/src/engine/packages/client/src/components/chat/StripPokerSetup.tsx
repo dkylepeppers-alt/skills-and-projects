@@ -86,7 +86,6 @@ function ClothingList({
       <div className="mb-1 flex items-baseline gap-2 text-sm font-medium text-[var(--foreground)]">
         <span className="truncate">
           {seat.name}
-          {seat.human && " (you)"}
         </span>
         <span className="ml-auto truncate text-xs font-normal text-[var(--muted-foreground)]">
           {seat.outfit ?? "No active outfit"}
@@ -206,6 +205,8 @@ export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
                 handLimit,
                 dealerCharacterId,
                 clothing: Object.fromEntries(playing.map((seat) => [seat.seatId, itemsOf(seat)])),
+                // The cards' own names: the Engine says "You" for a persona taken from the character library.
+                seatNames: Object.fromEntries(playing.map((seat) => [seat.seatId, seat.name])),
                 // Not crypto.randomUUID: the page may be open over plain http from another device.
                 gameId: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
               },

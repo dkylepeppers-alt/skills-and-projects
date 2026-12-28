@@ -153,6 +153,11 @@ describe("starting clothes", () => {
     assert.deepEqual(start.botCharacterIds, ["b"]);
     assert.deepEqual(start.config.clothing.b, ["black heels", "red dress"]);
   });
+  test("a character's start names every seat, the persona by its card's name", async () => {
+    const { command } = await host();
+    const start = await command.startConfig({ chatId: "chat", botCharacterIds: ["b", "c"], humanSeatId: "a" });
+    assert.deepEqual(start.config.seatNames, { a: "A", b: "B", c: "C" });
+  });
 });
 
 describe("after a hand", () => {

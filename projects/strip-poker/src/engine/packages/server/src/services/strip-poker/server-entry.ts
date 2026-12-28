@@ -279,7 +279,8 @@ export async function activate({ app, api }: ActivationContext) {
       [human, ...chat.characterIds].map(async (seatId) => ({
         seatId,
         human: seatId === human,
-        name: players.get(seatId)?.name ?? "You",
+        // The card's own name: the Engine says "You" for a persona taken from the character library.
+        name: players.get(seatId)?.name ?? "Player",
         minor: players.get(seatId)?.minor ?? false,
         ...(await clothesOf(chatId, players.get(seatId)?.id ?? seatId).catch((error) => {
           runtime.logger.warn(error, "[strip-poker] could not read the outfit of %s", seatId);
@@ -456,7 +457,8 @@ export async function activate({ app, api }: ActivationContext) {
           const bots = botCharacterIds.filter((id) => seats.some((seat) => seat.seatId === id)).slice(0, 7);
           if (!bots.length || !seats.some((seat) => seat.seatId === humanSeatId)) return null;
           const clothing = Object.fromEntries(seats.map((seat) => [seat.seatId, seat.items]));
-          return { config: { chipMode: "normal", clothing, gameId: crypto.randomUUID() }, botCharacterIds: bots };
+          const seatNames = Object.fromEntries(seats.map((seat) => [seat.seatId, seat.name]));
+          return { config: { chipMode: "normal", clothing, seatNames, gameId: crypto.randomUUID() }, botCharacterIds: bots };
         },
       }),
     );

@@ -212,11 +212,39 @@ describe("no chips", () => {
     const state = callDown(engine, deal(engine, table("a", "b", "c"), none({ a: 1, b: 2, c: 2 }), "a=b>c"));
     assert.deepEqual(["a", "b", "c"].map((id) => items(state, id, "lost")), [[], [], ["c1"]]);
   });
-  test("there is nothing to bet", () => {
+  test("you can bet articles, and a call puts up as many", () => {
+    let state = deal(engine, table("a", "b", "c"), none({ a: 4, b: 4, c: 4 }), "b>a>c");
+    const first = engine.currentSeat(state);
+    assert.ok(engine.legalMoves(state, first).some((move) => move.type === "bet" && move.amount === 1));
+    state = play(engine, state, first, { type: "bet", amount: 2 });
+    assert.equal(items(state, first, "pot").length, 3);
+    const next = engine.currentSeat(state);
+    state = play(engine, state, next, { type: "call" });
+    assert.equal(items(state, next, "pot").length, 3);
+  });
+  test("the hand's losers lose all they put in; the winner keeps theirs", () => {
+    let state = deal(engine, table("a", "b"), none({ a: 4, b: 4 }), "b>a");
+    const first = engine.currentSeat(state);
+    state = play(engine, state, first, { type: "bet", amount: 2 });
+    state = callDown(engine, play(engine, state, engine.currentSeat(state), { type: "call" }));
+    assert.equal(items(state, "a", "lost").length, 3);
+    assert.deepEqual(items(state, "b", "lost"), []);
+    assert.equal(items(state, "b", "worn").length, 4);
+  });
+  test("an over-bet is matched only as far as the caller can", () => {
+    let state = deal(engine, table("a", "b"), none({ a: 5, b: 2 }), "b>a");
+    while (engine.currentSeat(state) !== "a") state = play(engine, state, engine.currentSeat(state), { type: "check" });
+    state = play(engine, state, "a", { type: "bet", amount: 4 });
+    state = callDown(engine, play(engine, state, "b", { type: "call" }));
+    assert.equal(items(state, "a", "lost").length, 2);
+    assert.equal(items(state, "a", "worn").length, 3);
+  });
+  test("the model is told it may bet articles", () => {
     const state = deal(engine, table("a", "b"), none({ a: 3, b: 3 }), "a>b");
-    const id = engine.currentSeat(state);
-    assert.deepEqual(engine.legalMoves(state, id).map((move) => move.type), ["fold", "check"]);
-    assert.equal(engine.applyMove(state, id, { type: "all_in" }).ok, false);
+    const text = engine.describeForModel(state, engine.currentSeat(state)).instructions;
+    assert.match(text, /bet/);
+    assert.match(text, /article/);
+    assert.doesNotMatch(text, /There is no betting/);
   });
   test("a player is out with the last item, and the last one left wins", () => {
     let state = callDown(engine, deal(engine, table("a", "b", "c"), none({ a: 1, b: 2, c: 1 }), "b>a>c"));

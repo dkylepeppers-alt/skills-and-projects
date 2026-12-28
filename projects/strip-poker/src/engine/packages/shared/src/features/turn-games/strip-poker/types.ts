@@ -139,7 +139,8 @@ export function clampPokerConfig(raw: Partial<PokerConfig> | Record<string, unkn
   const maxSmallBlind = chipMode === "normal" ? Math.max(1, Math.floor(normalStack / 4)) : 1000;
   const smallBlind = clamp(intOr(r.smallBlind, DEFAULT_POKER_CONFIG.smallBlind), 1, maxSmallBlind);
   const startingStack = chipMode === "none" ? 0 : chipMode === "short" ? shortStackBigBlinds * smallBlind * 2 : normalStack;
-  const itemValue = clamp(intOr(r.itemValue, smallBlind * 2 * DEFAULT_ITEM_BIG_BLINDS), 1, 1_000_000);
+  // Without chips an article is the unit every bet is counted in.
+  const itemValue = chipMode === "none" ? 1 : clamp(intOr(r.itemValue, smallBlind * 2 * DEFAULT_ITEM_BIG_BLINDS), 1, 1_000_000);
   const blindIncreaseEveryHands = Math.max(0, intOr(r.blindIncreaseEveryHands, DEFAULT_POKER_CONFIG.blindIncreaseEveryHands));
   const handLimit = Math.max(0, intOr(r.handLimit, DEFAULT_POKER_CONFIG.handLimit));
   const dealerCharacterId = typeof r.dealerCharacterId === "string" && r.dealerCharacterId.trim() ? r.dealerCharacterId : null;

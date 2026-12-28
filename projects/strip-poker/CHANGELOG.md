@@ -12,7 +12,7 @@
 - Without chips, bets and raises are counted in articles of clothing.
 - The persona plays under its card's name, not "You".
 - Reactions name exactly what came off; the last hand is followed by a recap and the game's final picture.
-- Built against Engine staging `7768808083`.
+- Built against Engine staging `d22aaf0bd8`.
 
 ## 1.1.1 — 2026-12-27
 

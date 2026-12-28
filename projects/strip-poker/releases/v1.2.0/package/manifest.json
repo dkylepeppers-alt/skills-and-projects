@@ -6,7 +6,7 @@
   },
   "builtAgainst": {
     "engineVersion": "2.5.4",
-    "engineCommit": "7768808083f66f88492b15b3be794947da6230ce"
+    "engineCommit": "d22aaf0bd8d7d82aea119ce8b2c67e04b922c61b"
   },
   "id": "strip-poker",
   "name": "Strip Poker",

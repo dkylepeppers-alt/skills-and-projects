@@ -37,6 +37,8 @@ export async function engineOf(folder) {
       runtime: {},
       registerTurnGameEngine: (registered) => ((engine = registered), () => {}),
       registerConversationCommand: () => () => {},
+      registerPromptContext: () => () => {},
+      files: { readText: async () => null, write: async () => {}, remove: async () => false },
       registerRoutes: async () => () => {},
     },
   });

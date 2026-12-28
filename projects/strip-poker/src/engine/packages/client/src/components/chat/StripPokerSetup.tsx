@@ -1,4 +1,4 @@
-// StripPokerSetup — game configuration modal (conversation mode)
+// StripPokerSetup — game configuration modal
 // Poker's setup (PokerSetup, Poker 1.0.10) plus the three ways to play and every player's starting clothes, which are
 // read from the Wardrobe and can be changed here before the first hand. Changes stay in this game.
 import { useState } from "react";
@@ -11,8 +11,10 @@ import {
   type ChipMode,
   type DrawWhen,
   type ReactWho,
+  type TableTalk,
 } from "../../../../shared/src/features/turn-games/strip-poker/types";
 import {
+  useIsRoleplay,
   useSaveStripPokerAge,
   useStripPokerMoment,
   useStartStripPoker,
@@ -37,8 +39,13 @@ const DRAWS: Array<{ value: DrawWhen; label: string }> = [
   { value: "manual", label: "Only when I ask" },
 ];
 const REACTS: Array<{ value: ReactWho; label: string }> = [
-  { value: "everyone", label: "Everyone at the table" },
+  { value: "everyone", label: "Anyone at the table" },
   { value: "winners_losers", label: "Winner and loser only" },
+];
+const TALKS: Array<{ value: TableTalk; label: string }> = [
+  { value: "natural", label: "At the big moments" },
+  { value: "chatty", label: "Often" },
+  { value: "quiet", label: "Only after the hand" },
 ];
 const SELECT =
   "w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]";
@@ -208,10 +215,12 @@ export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
   const human = seats.find((seat) => seat.human);
 
   const [selected, setSelected] = useState<Set<string> | null>(null);
+  const roleplay = useIsRoleplay(chatId);
   const [dealerCharacterId, setDealerCharacterId] = useState<string | null>(null);
   const [chipMode, setChipMode] = useState<ChipMode>("normal");
   const [drawWhen, setDrawWhen] = useState<DrawWhen>(DEFAULT_POKER_CONFIG.drawWhen);
   const [reactWho, setReactWho] = useState<ReactWho>(DEFAULT_POKER_CONFIG.reactWho);
+  const [tableTalk, setTableTalk] = useState<TableTalk>(DEFAULT_POKER_CONFIG.tableTalk);
   const [startingStack, setStartingStack] = useState(DEFAULT_POKER_CONFIG.startingStack);
   const [shortStackBigBlinds, setShortStackBigBlinds] = useState(DEFAULT_POKER_CONFIG.shortStackBigBlinds);
   const [smallBlind, setSmallBlind] = useState(DEFAULT_POKER_CONFIG.smallBlind);
@@ -275,6 +284,7 @@ export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
                 dealerCharacterId,
                 drawWhen,
                 reactWho,
+                tableTalk,
                 clothing: Object.fromEntries(playing.map((seat) => [seat.seatId, itemsOf(seat)])),
                 // The cards' own names: the Engine says "You" for a persona taken from the character library.
                 seatNames: Object.fromEntries(playing.map((seat) => [seat.seatId, seat.name])),
@@ -424,6 +434,17 @@ export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
               </option>
             ))}
           </select>
+          <span className="mt-0.5 block text-xs text-[var(--muted-foreground)]">After a hand. Whoever has nothing to say stays quiet.</span>
+        </label>
+        <label className="text-sm text-[var(--foreground)]">
+          Table talk
+          <select value={tableTalk} onChange={(e) => setTableTalk(e.target.value as TableTalk)} className={`mt-1 ${SELECT}`}>
+            {TALKS.map(({ value, label }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
         </label>
       </section>
 
@@ -443,8 +464,8 @@ export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
           ))}
         </select>
         <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-          A character dealer announces hands and flops in their own voice, and each hand's outcome is posted under their
-          name. The cards are dealt fairly either way.
+          A character dealer joins the table talk, seated or not
+          {roleplay ? "" : ", and each hand's outcome is posted under their name"}. The cards are dealt fairly either way.
         </p>
       </section>
 

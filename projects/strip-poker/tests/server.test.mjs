@@ -9,8 +9,8 @@ import { callDown, deal, packageFolder, table } from "./helpers.mjs";
 const { activate, selfCheck } = await import(pathToFileURL(join(packageFolder, "server.mjs")).href);
 const PNG = "iVBORw0KGgo=";
 
-async function host({ outfits = {}, cards = {}, connections, agents = [], metadata = {}, reactions, paint, generating = false, queue = false, persona = "a" } = {}) {
-  const chat = { characterIds: ["b", "c"], personaId: persona, connectionId: "chat-model", metadata };
+async function host({ outfits = {}, cards = {}, connections, agents = [], metadata = {}, reactions, paint, generating = false, queue = false, persona = "a", mode = "conversation", files = new Map(), missingModel = null } = {}) {
+  const chat = { mode, characterIds: ["b", "c"], personaId: persona, connectionId: "chat-model", metadata };
   const calls = { requests: [], model: [], warnings: [], metadata: [], patches: [] };
   const messages = [{ id: "m0", role: "user", characterId: null, content: "Deal me in.", extra: "{}" }];
   const game = { view: null, state: null };
@@ -33,7 +33,7 @@ async function host({ outfits = {}, cards = {}, connections, agents = [], metada
     if (method === "PATCH") return { id: url.split("/").pop() };
     throw new Error(`Unexpected ${method} ${url}`);
   };
-  let engine, command, routes;
+  let engine, command, routes, context;
   await activate({
     app: {
       activeGenerations: new Map(generating ? [["chat", {}]] : []),
@@ -47,15 +47,22 @@ async function host({ outfits = {}, cards = {}, connections, agents = [], metada
       media: { read: async (url) => ({ bytes: new TextEncoder().encode(url), mimeType: "image/png" }) },
       registerTurnGameEngine: (registered) => ((engine = registered), () => {}),
       registerConversationCommand: (registered) => ((command = registered), () => {}),
+      registerPromptContext: (registered) => ((context = registered), () => {}),
+      files: {
+        readText: async (path) => files.get(path) ?? null,
+        write: async (path, data) => void files.set(path, data),
+        remove: async (path) => files.delete(path),
+      },
       registerRoutes: async (registered, options) => ((routes = { registered, options }), () => {}),
       runtime: {
         json: { parseJsonish: JSON.parse },
         logger: { warn: (error, message) => calls.warnings.push([message, error.message]) },
         languageModels: {
-          resolveForRequest: async (request) => ({
+          resolveForRequest: async (request) => (request.connectionId && request.connectionId === missingModel) ? null : ({
             async chatComplete(prompt) {
               calls.model.push({ request, prompt });
               if (reactions instanceof Error) throw reactions;
+              if (typeof reactions === "function") return { content: JSON.stringify(await reactions(prompt)) };
               return { content: JSON.stringify(reactions ?? { reactions: [{ id: "c", text: "Ha!" }, { id: "b", text: "My boots…" }, { id: "a", text: "I speak for you" }] }) };
             },
           }),
@@ -131,7 +138,7 @@ async function host({ outfits = {}, cards = {}, connections, agents = [], metada
     game.state = deal(engine, table("a", "b", "c"), { gameId: "game1", ...config }, cardsRank);
     game.view = engine.publicView(game.state, "a");
   };
-  return { calls, messages, command, routes, request, finishHand, nextHand, midHand, chat, images, game };
+  return { calls, messages, command, routes, context: (input) => context(input), files, engine, request, finishHand, nextHand, midHand, chat, images, game };
 }
 
 const NO_CHIPS = {
@@ -265,11 +272,11 @@ describe("after a hand", () => {
       [["assistant", "c", "Ha!"], ["assistant", "b", "My boots…"]],
     );
     const [{ request, prompt }] = engine.calls.model;
-    assert.deepEqual(request, { chatConnectionId: "chat-model" });
+    assert.deepEqual(request, { connectionId: "chat-model" });
     assert.match(prompt[0].content, /b is a sailor/);
     assert.match(prompt[1].content, /Deal me in/);
     assert.match(prompt[1].content, /- c: shirt and skirt/);
-    assert.match(prompt[1].content, /- a: coat/);
+    assert.match(prompt[1].content, /lost so far: coat/);
   });
   test("reactions are told exactly what came off", async () => {
     const engine = await host();
@@ -589,5 +596,206 @@ describe("the Illustrator", () => {
     assert.deepEqual(engine.calls.metadata, []);
     assert.ok(engine.calls.patches.every((patch) => Object.keys(patch).every((key) => ["activeAgentIds", "stripPokerPausedAgents"].includes(key))));
     assert.deepEqual(engine.chat.metadata, { ...ON, summaryEntries: ["kept"] });
+  });
+});
+
+/** Checks, calls or puts up the ante for whoever's turn it is. */
+const passive = (view) => ({ type: view.yourActions?.canCheck ? "check" : "call" });
+const answers = (move, lines) => (prompt) => (/There is no tool to call here/.test(prompt.at(-1).content) ? move : { reactions: lines });
+
+describe("table talk", () => {
+  const raised = async (config, setup = {}) => {
+    const engine = await host({ reactions: { reactions: [{ id: "b", text: "B: Bold." }] }, ...setup });
+    engine.midHand({ chipMode: "normal", clothing: NO_CHIPS.clothing, ...config }, "b>a>c");
+    return engine;
+  };
+  /** The player to move raises, as often as asked. */
+  const raise = (engine, times) => {
+    for (let i = 0; i < times; i++) {
+      const id = engine.engine.currentSeat(engine.game.state);
+      const move = engine.engine.legalMoves(engine.game.state, id).find((m) => m.type === "raise" || m.type === "bet");
+      const result = engine.engine.applyMove(engine.game.state, id, move);
+      assert.ok(result.ok, result.error);
+      engine.game.state = result.state;
+    }
+    engine.game.view = engine.engine.publicView(engine.game.state, "a");
+  };
+  test("quiet moves pass without a word or a model call; a raising war gets one", async () => {
+    const engine = await raised({});
+    raise(engine, 1);
+    assert.deepEqual(await engine.request("POST", "/chat/talk"), { posted: false });
+    assert.equal(engine.calls.model.length, 0);
+    raise(engine, 1);
+    assert.deepEqual(await engine.request("POST", "/chat/talk"), { posted: true });
+    assert.deepEqual([engine.messages.at(-1).characterId, engine.messages.at(-1).content], ["b", "Bold."]);
+    assert.deepEqual(await engine.request("POST", "/chat/talk"), { posted: false });
+    assert.equal(engine.calls.model.length, 1);
+  });
+  test("the setting makes it chattier or leaves it to the end of the hand", async () => {
+    const chatty = await raised({ tableTalk: "chatty" });
+    raise(chatty, 1);
+    assert.deepEqual(await chatty.request("POST", "/chat/talk"), { posted: true });
+    const quiet = await raised({ tableTalk: "quiet" });
+    raise(quiet, 3);
+    assert.deepEqual(await quiet.request("POST", "/chat/talk"), { posted: false });
+  });
+  test("a character who only deals joins in, and new cards on the table give them something to say", async () => {
+    const engine = await host({ reactions: { reactions: [{ id: "c", text: "Eyes on the flop." }] } });
+    const config = { chipMode: "normal", tableTalk: "chatty", dealerCharacterId: "c", clothing: NO_CHIPS.clothing };
+    let state = engine.engine.setup(engine.engine.normalizeConfig({ gameId: "game1", ...config }), table("a", "b"), 1);
+    while (engine.engine.publicView(state, "a").street === "preflop") {
+      const id = engine.engine.currentSeat(state);
+      const moves = engine.engine.legalMoves(state, id).map((move) => move.type);
+      state = engine.engine.applyMove(state, id, { type: moves.includes("check") ? "check" : "call" }).state;
+    }
+    engine.game.view = engine.engine.publicView(state, "a");
+    assert.deepEqual(await engine.request("POST", "/chat/talk"), { posted: true });
+    assert.equal(engine.messages.at(-1).characterId, "c");
+  });
+  test("the Engine has no dealer lines to wait for, which would lose the move after them", async () => {
+    const { engine } = await host();
+    assert.equal(engine.silentBotMoves, true);
+    assert.equal(engine.drainAnnouncements, undefined);
+  });
+  test("nobody's cards are in the prompt", async () => {
+    const engine = await raised({ tableTalk: "chatty" });
+    raise(engine, 1);
+    await engine.request("POST", "/chat/talk");
+    const prompt = engine.calls.model[0].prompt.map((m) => m.content).join("\n");
+    assert.doesNotMatch(prompt, /\b(10|[2-9TJQKA])[♠♥♦♣]/);
+  });
+  test("a line that comes after the hand is over is dropped", async () => {
+    const engine = await host({
+      reactions: () => {
+        engine.finishHand(NO_CHIPS, "b>a>c");
+        return { reactions: [{ id: "b", text: "Too late" }] };
+      },
+    });
+    engine.midHand({ chipMode: "normal", tableTalk: "chatty", clothing: NO_CHIPS.clothing }, "b>a>c");
+    raise(engine, 1);
+    assert.deepEqual(await engine.request("POST", "/chat/talk"), { posted: false });
+    assert.equal(engine.messages.length, 1);
+  });
+  test("a hand nobody has anything to say about gets no lines, and no warning", async () => {
+    const engine = await host({ reactions: { reactions: [] } });
+    engine.finishHand(NO_CHIPS, "b>a>c");
+    await posted(engine);
+    assert.equal(engine.messages.length, 2);
+    assert.deepEqual(engine.calls.warnings, []);
+  });
+  test("someone may answer back once, but not more", async () => {
+    const line = (id, text) => ({ id, text });
+    const engine = await host({ reactions: { reactions: [line("b", "1"), line("c", "2"), line("b", "3"), line("b", "4")] } });
+    engine.finishHand(NO_CHIPS, "b>a>c");
+    await posted(engine);
+    assert.deepEqual(engine.messages.slice(2).map((m) => m.content), ["1", "2", "3"]);
+  });
+  test("the reactions know how the hand was played, how much a loss shows, and whose losses run on", async () => {
+    const engine = await host();
+    engine.finishHand(NO_CHIPS, "b>a>c");
+    engine.game.state.lastOutcome.losingRun = { a: 3 };
+    engine.game.view = engine.engine.publicView(engine.game.state, "a");
+    await posted(engine);
+    const prompt = engine.calls.model.at(-1).prompt[1].content;
+    assert.match(prompt, /# How it was played\n- /);
+    assert.match(prompt, /a just lost: coat \(.*hand 3 in a row/);
+    assert.match(prompt, /Shown: /);
+  });
+  test("without the chat's own connection, the agents' model speaks", async () => {
+    const engine = await host({ missingModel: "chat-model" });
+    engine.finishHand(NO_CHIPS, "b>a>c");
+    await posted(engine);
+    assert.deepEqual(engine.calls.model[0].request, { chatConnectionId: "chat-model" });
+  });
+});
+
+describe("in a Roleplay chat", () => {
+  const line = [{ id: "b", text: "B shrugs." }, { id: "scene", text: "The lamp flickers as B shrugs." }];
+  const seated = async (setup = {}) => {
+    const engine = await host({ mode: "roleplay", reactions: answers({ action: "call" }, line), ...setup });
+    const started = await engine.request("POST", "/chat/table/start", {
+      botCharacterIds: ["b", "c"],
+      config: { ...NO_CHIPS, gameId: "rp", drawWhen: "manual" },
+    });
+    return { engine, started };
+  };
+  /** Plays until the hand is over, the user passively. */
+  const playOut = async (engine) => {
+    for (let i = 0; i < 60; i++) {
+      const { view } = await engine.request("GET", "/chat/table/state");
+      if (view.status !== "active") return view;
+      if (view.currentSeatId === "a") {
+        const move = await engine.request("POST", "/chat/table/move", { move: passive(view) });
+        assert.ok(move.ok, move.error);
+      } else await engine.request("POST", "/chat/table/bot");
+    }
+    throw new Error("The hand never ended.");
+  };
+  test("a game starts, is kept in the package's own files, and survives a restart", async () => {
+    const { engine, started } = await seated();
+    assert.equal(started.ok, true);
+    assert.deepEqual(started.view.seats.map((seat) => seat.displayName).sort(), ["A", "B", "C"]);
+    assert.deepEqual([...engine.files.keys()], ["tables/chat.json"]);
+    const again = await host({ mode: "roleplay", files: engine.files });
+    assert.deepEqual((await again.request("GET", "/chat/table/state")).view, (await engine.request("GET", "/chat/table/state")).view);
+  });
+  test("the characters play their turns, and the hand is told as narration", async () => {
+    const { engine } = await seated();
+    const view = await playOut(engine);
+    await engine.request("POST", "/chat/hands/1");
+    await engine.request("GET", "/chat/hands/rp/1/reactions");
+    const [, outcome, reaction] = engine.messages;
+    assert.deepEqual([outcome.role, outcome.characterId], ["narrator", null]);
+    assert.match(outcome.content, /^\*[^\n]+\*$/);
+    assert.doesNotMatch(outcome.content, /with (pair|straight|flush|full house|royal)/);
+    assert.deepEqual([reaction.role, reaction.characterId, reaction.content], ["narrator", null, "The lamp flickers as B shrugs."]);
+    assert.ok(view.lastOutcome);
+  });
+  test("where each character replies on their own, they react on their own", async () => {
+    const { engine } = await seated({ metadata: { groupChatMode: "individual" } });
+    await playOut(engine);
+    await engine.request("POST", "/chat/hands/1");
+    await engine.request("GET", "/chat/hands/rp/1/reactions");
+    assert.deepEqual(engine.messages.slice(2).map((m) => [m.role, m.characterId, m.content]), [["assistant", "b", "B shrugs."]]);
+  });
+  test("a model that fails or names an illegal move still leaves a table that plays on", async () => {
+    for (const reactions of [new Error("model down"), answers({ action: "raise", amount: -5 }, []), answers("hm", [])]) {
+      const { engine } = await seated({ reactions });
+      assert.ok((await playOut(engine)).lastOutcome);
+    }
+  });
+  test("a move out of turn or against the rules is refused with the table as it is", async () => {
+    const { engine } = await seated();
+    for (;;) {
+      const { view } = await engine.request("GET", "/chat/table/state");
+      if (view.currentSeatId === "a") break;
+      await engine.request("POST", "/chat/table/bot");
+    }
+    const answer = await engine.request("POST", "/chat/table/move", { move: { type: "next_hand" } });
+    assert.equal(answer.status, 409);
+    assert.equal(answer.view.currentSeatId, "a");
+  });
+  test("leaving clears the table; the Illustrator rests only in between", async () => {
+    const { engine } = await seated({ metadata: { activeAgentIds: ["illustrator", "strip-poker"] } });
+    assert.deepEqual(engine.chat.metadata.activeAgentIds, ["strip-poker"]);
+    assert.deepEqual(await engine.request("POST", "/chat/table/resign"), { ok: true });
+    assert.deepEqual(engine.chat.metadata.activeAgentIds, ["strip-poker", "illustrator"]);
+    assert.equal((await engine.request("GET", "/chat/table/state")).view, null);
+    assert.equal(engine.files.size, 0);
+  });
+  test("the roleplay's own replies know the table; other chats are told nothing", async () => {
+    const { engine } = await seated();
+    const told = await engine.context({ chatId: "chat", mode: "roleplay" });
+    assert.match(told, /strip poker/i);
+    assert.match(told, /blue dress/);
+    assert.equal(await engine.context({ chatId: "chat", mode: "conversation" }), null);
+    await engine.request("POST", "/chat/table/resign");
+    assert.equal(await engine.context({ chatId: "chat", mode: "roleplay" }), null);
+  });
+  test("the setup's age rule holds here too, and a Conversation keeps the Engine's table", async () => {
+    const { engine, started } = await seated({ cards: { c: { age: 16 } } });
+    assert.equal(started.status, 403);
+    assert.equal(engine.files.size, 0);
+    assert.equal((await (await host()).request("POST", "/chat/table/start", { botCharacterIds: ["b"] })).status, 400);
   });
 });

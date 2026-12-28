@@ -5,21 +5,33 @@
 // The board asks for each hand's follow-up, but only the hand's number comes from it: the outcome itself is read from
 // the Engine's saved game. The Engine's own routes are called through app.inject, which keeps image API keys in the
 // Engine, so the package needs no `network` permission.
+//
+// In a Roleplay chat, where the Engine plays no turn games, the table itself is here too (table.ts).
 import { forgeEngineInjectHeaders } from "@forge-kit/engine-local-auth.mjs";
 import { parseOutfit } from "../../../../shared/src/features/turn-games/strip-poker/clothing.js";
 import { pokerEngine } from "../../../../shared/src/features/turn-games/strip-poker/engine.js";
-import type { PokerPublicView, StripHandOutcome } from "../../../../shared/src/features/turn-games/strip-poker/types.js";
+import type { PokerPublicView, PokerState, StripHandOutcome } from "../../../../shared/src/features/turn-games/strip-poker/types.js";
 import {
+  outcomeLine,
   outcomeText,
   recapText,
   picturePrompt,
-  reactionMessages,
-  readReactions,
   statedAge,
   provenAdult,
   type Player,
   type StyleProfile,
 } from "./outcome.js";
+import { applyBotMove, createTables, moveMessages, tableContext, type TableFiles } from "./table.js";
+import {
+  NARRATOR_ID,
+  newEvents,
+  reactionMessages,
+  readReactions,
+  TALK_LINES,
+  talkMessages,
+  worthTalking,
+  type TalkScene,
+} from "./talk.js";
 
 type Cleanup = () => void | Promise<void>;
 type Json = Record<string, unknown>;
@@ -31,6 +43,7 @@ interface CardRow {
 }
 
 interface ChatRecord {
+  mode?: string;
   characterIds: string[];
   personaId: string | null;
   /** The card the user plays, which may be one from Characters. That one's seat is "human", like a chat without any. */
@@ -45,24 +58,36 @@ interface StartContext {
   humanSeatId: string;
 }
 
+interface Model {
+  chatComplete(
+    messages: Array<{ role: "system" | "user"; content: string }>,
+    options: { temperature?: number; maxTokens?: number; signal?: AbortSignal },
+  ): Promise<{ content: string | null }>;
+}
+
+interface MessageRow {
+  id: string;
+  role: string;
+  characterId: string | null;
+  content: string;
+  extra: string;
+  /** A Roleplay message as the chat's agents may read it, whispers and all. */
+  agentContent?: string;
+}
+
 // Structural: the server bundle may not import Engine storage, db or logger modules, only use what activation passes.
 interface Runtime {
   json: { parseJsonish(raw: string): unknown };
   logger: { warn(error: unknown, message: string, ...args: unknown[]): void };
   languageModels: {
-    resolveForRequest(request: { chatConnectionId?: string | null }): Promise<{
-      chatComplete(
-        messages: Array<{ role: "system" | "user"; content: string }>,
-        options: { temperature?: number; maxTokens?: number; signal?: AbortSignal },
-      ): Promise<{ content: string | null }>;
-    }>;
+    resolveForRequest(request: { connectionId?: string | null; chatConnectionId?: string | null }): Promise<Model>;
   };
   persistence: {
     getChat(chatId: string): Promise<ChatRecord | null>;
-    listMessages(chatId: string): Promise<Array<{ id: string; role: string; characterId: string | null; content: string; extra: string }>>;
+    listMessages(chatId: string): Promise<MessageRow[]>;
     appendMessages(
       chatId: string,
-      inputs: Array<{ role: "assistant"; characterId: string | null; content: string; extra?: Json }>,
+      inputs: Array<{ role: "assistant" | "narrator"; characterId: string | null; content: string; extra?: Json }>,
     ): Promise<Array<{ id: string }>>;
     updateChatMetadata(input: { chatId: string; metadata: Json; updatedAt: string }): Promise<void>;
     /** Capability API 1.341: the Engine's queued patch. Keys merge; undefined removes one. */
@@ -101,6 +126,8 @@ interface ActivationContext {
   };
   api: {
     runtime: Runtime;
+    /** The package's own folder (Capability API 1.866). */
+    files: TableFiles;
     media: { read(url: string): Promise<{ bytes: Uint8Array; mimeType: string } | null> };
     registerTurnGameEngine(engine: typeof pokerEngine): Cleanup;
     registerConversationCommand(registration: {
@@ -108,6 +135,9 @@ interface ActivationContext {
       tags: string[];
       startConfig?: (context: StartContext) => Promise<{ config: unknown; botCharacterIds: string[] } | null>;
     }): Cleanup;
+    registerPromptContext(
+      contributor: (request: { chatId: string; mode: string; targetCharacterIds?: string[] }) => Promise<string | null>,
+    ): Cleanup;
     registerRoutes(
       routes: Array<{ method: "GET" | "POST"; path: string; handler(request: Request, context: RouteContext): unknown }>,
       options: { prefix: string },
@@ -126,6 +156,10 @@ interface FollowUp {
 
 const ADULT_AGE = 18;
 const REACTION_TIMEOUT_MS = 90_000;
+/** How many of the chat's messages the characters remember when they talk or play. */
+const RECENT_MESSAGES = 24;
+/** The most characters at a table, beside the user. */
+const MAX_BOTS = 7;
 /** The outfit of a player nothing else dresses. */
 const EVERYDAY = "shoes, socks, t-shirt, jeans, underwear";
 const PICTURE = { width: 1216, height: 832 };
@@ -174,6 +208,12 @@ function dataUrlParts(value: unknown): { type: string; data: string } | null {
   return /^[a-z]{2,10}$/.test(type) && data ? { type, data } : null;
 }
 
+/** Whether this chat's table is the package's own: the Engine has turn games in Conversation only. */
+const isRoleplay = (chat: ChatRecord) => chat.mode === "roleplay";
+/** Whether one narrator voices the whole cast of this chat. */
+const isNarrated = (chat: ChatRecord) =>
+  isRoleplay(chat) && chat.characterIds.length > 1 && record(chat.metadata).groupChatMode !== "individual";
+
 /** The human's seat, as the Engine names it. */
 const humanSeatOf = (chat: ChatRecord) => chat.personaId || "human";
 
@@ -199,6 +239,7 @@ function playerOf(row: CardRow): Player & { minor: boolean; adult: boolean } {
 export async function activate({ app, api }: ActivationContext) {
   const { runtime } = api;
   const followUps = new Map<string, FollowUp>();
+  const tables = createTables(api.files);
 
   async function engineCall(method: string, url: string, payload?: unknown): Promise<unknown> {
     const response = await app.inject({
@@ -230,6 +271,68 @@ export async function activate({ app, api }: ActivationContext) {
     ]);
   }
 
+  /** The end of the chat with everyone's name on their lines. Hidden messages and the game's own score cards are left out. */
+  async function recentTalk(chatId: string, chat: ChatRecord, players: ReadonlyMap<string, Player>, count = RECENT_MESSAGES) {
+    const messages = await runtime.persistence.listMessages(chatId);
+    return messages
+      .filter((message) => {
+        const extra = record(message.extra);
+        return !(extra.hiddenFromAI === true || extra.stripPokerHand || extra.stripPokerRecap || extra.stripPokerPicture);
+      })
+      .slice(-count)
+      .map((message) => {
+        const who =
+          message.role === "user"
+            ? players.get(humanSeatOf(chat))?.name || "User"
+            : (!isNarrated(chat) && players.get(message.characterId ?? "")?.name) || (isRoleplay(chat) ? "Narrator" : "Table");
+        // A roleplay reply is long, and how it ends is what the next line answers.
+        return `${who}: ${(message.agentContent ?? message.content).slice(isRoleplay(chat) ? -1500 : -800)}`;
+      })
+      .join("\n");
+  }
+
+  /** The model that voices this chat's characters: the chat's own, or else the one agents use. */
+  async function voiceModel(chat: ChatRecord): Promise<Model> {
+    const { connectionId } = chat;
+    const own = connectionId ? await runtime.languageModels.resolveForRequest({ connectionId }).catch(() => null) : null;
+    return own ?? runtime.languageModels.resolveForRequest({ chatConnectionId: connectionId });
+  }
+
+  async function talkScene(chatId: string, chat: ChatRecord, view: PokerPublicView, players: Awaited<ReturnType<typeof playersIn>>): Promise<TalkScene> {
+    return {
+      form: isNarrated(chat) ? "narrated" : isRoleplay(chat) ? "characters" : "conversation",
+      persona: players.get(humanSeatOf(chat)) ?? null,
+      recent: await recentTalk(chatId, chat, players),
+      dealer: players.get(view.dealerCharacterId ?? "")?.name ?? null,
+    };
+  }
+
+  /** Has the model write a moment's lines. A narrated chat has one speaker, the scene itself. */
+  async function writeLines(chat: ChatRecord, prompt: ReturnType<typeof talkMessages>, speaking: readonly Player[], most: number) {
+    const model = await voiceModel(chat);
+    const { content } = await model.chatComplete(prompt, {
+      temperature: 0.9,
+      maxTokens: 4096,
+      signal: AbortSignal.timeout(REACTION_TIMEOUT_MS),
+    });
+    const speakers = isNarrated(chat) ? [{ id: NARRATOR_ID, name: "Narrator" }] : speaking;
+    const lines = readReactions(runtime.json.parseJsonish(content ?? ""), speakers, isNarrated(chat) ? 1 : most);
+    if (!lines) throw new Error("The model's answer held no reactions.");
+    return lines;
+  }
+
+  async function postLines(chatId: string, chat: ChatRecord, lines: ReadonlyArray<{ id: string; text: string }>) {
+    if (!lines.length) return;
+    await runtime.persistence.appendMessages(
+      chatId,
+      lines.map((line) =>
+        isNarrated(chat)
+          ? { role: "narrator" as const, characterId: null, content: line.text }
+          : { role: "assistant" as const, characterId: line.id, content: line.text },
+      ),
+    );
+  }
+
   async function clothesOf(chatId: string, ownerId: string): Promise<{ outfit: string | null; items: string[] }> {
     const { outfit } = (await runtime.wardrobe?.active(ownerId, { chatId })) ?? { outfit: null };
     if (!outfit) return { outfit: null, items: [] };
@@ -248,10 +351,7 @@ export async function activate({ app, api }: ActivationContext) {
   ): Promise<Map<string, string[]>> {
     const found = new Map<string, string[]>();
     try {
-      const recent = (await runtime.persistence.listMessages(chatId)).slice(-30).map((message) => {
-        const who = message.role === "user" ? missing.find((m) => m.seatId === humanSeatOf(chat))?.name || "User" : "";
-        return `${who ? `${who}: ` : ""}${message.content.slice(0, 800)}`;
-      });
+      const recent = await recentTalk(chatId, chat, await playersIn(chat), 30);
       const people = missing
         .map((m) => `- ${m.name} (id ${m.seatId})${m.player?.about ? `: ${m.player.about.slice(0, 1200)}` : ""}`)
         .join("\n");
@@ -266,7 +366,7 @@ export async function activate({ app, api }: ActivationContext) {
               "outermost first. Where nothing says, give a plausible everyday outfit for that person. " +
               'Answer with JSON only: {"<id>": ["article", ...], ...}.',
           },
-          { role: "user", content: `People:\n${people}\n\nRecent chat:\n${recent.join("\n")}` },
+          { role: "user", content: `People:\n${people}\n\nRecent chat:\n${recent}` },
         ],
         { temperature: 0.3, maxTokens: 2048, signal: AbortSignal.timeout(REACTION_TIMEOUT_MS) },
       );
@@ -510,7 +610,11 @@ export async function activate({ app, api }: ActivationContext) {
       out: seat.busted,
     }));
 
-  async function liveView(chatId: string): Promise<PokerPublicView | null> {
+  async function liveView(chatId: string, chat: ChatRecord): Promise<PokerPublicView | null> {
+    if (isRoleplay(chat)) {
+      const state = await tables.load(chatId);
+      return state && pokerEngine.publicView(state, humanSeatOf(chat));
+    }
     const { view } = (await engineCall("GET", `/api/turn-games/${encodeURIComponent(chatId)}/state`)) as {
       view: PokerPublicView | null;
     };
@@ -535,31 +639,96 @@ export async function activate({ app, api }: ActivationContext) {
     const reacting = chat.characterIds.filter((id) => speakers.has(id)).flatMap((id) => players.get(id) ?? []);
     if (!reacting.length) return;
 
-    const recent = (await runtime.persistence.listMessages(chatId)).slice(-13, -1).map((message) => {
-      const speaker = message.role === "user" ? players.get(humanSeatOf(chat))?.name || "User" : players.get(message.characterId ?? "")?.name;
-      return `${speaker ?? "Table"}: ${message.content.slice(0, 600)}`;
+    const scene = await talkScene(chatId, chat, view, players);
+    await postLines(chatId, chat, await writeLines(chat, reactionMessages(outcome, reacting, scene), reacting, MAX_BOTS + 1));
+  }
+
+  /** What each game's players had seen happen when they last talked, by `chatId:gameId`. */
+  const talkedAt = new Map<string, PokerPublicView["recentLog"]>();
+  /** The talk being written for a chat, so a second request waits for it instead of starting another. */
+  const talking = new Map<string, Promise<boolean>>();
+  /** The move being chosen in a chat. */
+  const moving = new Map<string, Promise<PokerState | null>>();
+
+  /** One request at a time per chat; another one meanwhile gets the same answer. */
+  function shared<T>(running: Map<string, Promise<T>>, chatId: string, work: () => Promise<T>): Promise<T> {
+    const known = running.get(chatId);
+    if (known) return known;
+    const next = work().finally(() => running.delete(chatId));
+    running.set(chatId, next);
+    return next;
+  }
+
+  /** The talk of the moment, when enough has happened since the last. Answers whether anything was said. */
+  async function talkNow(chatId: string, chat: ChatRecord): Promise<boolean> {
+    const view = await liveView(chatId, chat);
+    if (!view || view.status !== "active") return false;
+    const key = `${chatId}:${view.config.gameId}`;
+    const events = newEvents(talkedAt.get(key) ?? [], view.recentLog);
+    // Only this hand's moves: what came before it has had its reactions.
+    const now = events.slice(events.map((event) => event.type).lastIndexOf("hand_start") + 1);
+    if (!worthTalking(now, view.config.tableTalk ?? "natural", view.dealerCharacterId !== null)) return false;
+    talkedAt.set(key, view.recentLog);
+    const players = await playersIn(chat);
+    if (view.seats.some((seat) => players.get(seat.seatId)?.minor)) return false;
+    // A character who deals without playing is at the table too.
+    const present = new Set(view.seats.map((seat) => seat.seatId)).add(view.dealerCharacterId ?? "");
+    const speaking = chat.characterIds.filter((id) => present.has(id)).flatMap((id) => players.get(id) ?? []);
+    const scene = await talkScene(chatId, chat, view, players);
+    const lines = await writeLines(chat, talkMessages(view, now, speaking, scene), speaking, TALK_LINES);
+    // The user may have played on meanwhile. Talk about a hand that is over comes too late.
+    const current = await liveView(chatId, chat);
+    if (current?.status !== "active" || current.handNumber !== view.handNumber || current.config.gameId !== view.config.gameId) return false;
+    await postLines(chatId, chat, lines);
+    return lines.length > 0;
+  }
+
+  /** Plays the character whose turn it is at a roleplay's table. */
+  async function playBot(chatId: string, chat: ChatRecord): Promise<PokerState | null> {
+    const human = humanSeatOf(chat);
+    const state = await tables.load(chatId);
+    const seatId = state && pokerEngine.currentSeat(state);
+    if (!state || !seatId || seatId === human) return state;
+    const players = await playersIn(chat);
+    let parsed: unknown = null;
+    try {
+      const model = await voiceModel(chat);
+      const { content } = await model.chatComplete(
+        moveMessages(state, seatId, players.get(seatId), await recentTalk(chatId, chat, players, 8)),
+        { temperature: 0.6, maxTokens: 2048, signal: AbortSignal.timeout(REACTION_TIMEOUT_MS) },
+      );
+      parsed = runtime.json.parseJsonish(content ?? "");
+    } catch (error) {
+      runtime.logger.warn(error, "[strip-poker] no move from %s; playing a safe one", seatId);
+    }
+    return tables.change(chatId, async () => {
+      // Closed or dealt anew while the model was thinking.
+      if ((await tables.load(chatId)) !== state) return tables.load(chatId);
+      const next = applyBotMove(state, seatId, parsed);
+      await tables.save(chatId, next);
+      return next;
     });
-    const model = await runtime.languageModels.resolveForRequest({ chatConnectionId: chat.connectionId });
-    const { content } = await model.chatComplete(
-      reactionMessages(outcome, view.config.chipMode === "none", reacting, recent.join("\n")),
-      { temperature: 0.9, maxTokens: 4096, signal: AbortSignal.timeout(REACTION_TIMEOUT_MS) },
-    );
-    const lines = readReactions(runtime.json.parseJsonish(content ?? ""), reacting);
-    if (!lines.length) throw new Error("The model's answer held no reactions.");
-    await runtime.persistence.appendMessages(
-      chatId,
-      lines.map((line) => ({ role: "assistant" as const, characterId: line.id, content: line.text })),
-    );
+  }
+
+  /** The Roleplay chat, or the answer that refuses the request. */
+  async function roleplayChat(chatId: string): Promise<{ chat: ChatRecord } | { refused: Response }> {
+    const chat = await runtime.persistence.getChat(chatId);
+    if (!chat) return { refused: reply(404, { error: "Chat not found." }) };
+    if (!isRoleplay(chat)) return { refused: reply(400, { error: "This table is for Roleplay chats." }) };
+    return { chat };
   }
 
   function followHand(chatId: string, key: string, view: PokerPublicView, outcome: StripHandOutcome, chat: ChatRecord): FollowUp {
-    const dealer = view.dealerCharacterId && chat.characterIds.includes(view.dealerCharacterId) ? view.dealerCharacterId : null;
+    // In a roleplay the result is narration, never a character's own words.
+    const teller = isRoleplay(chat) ? "narrator" : "assistant";
+    const dealer =
+      !isRoleplay(chat) && view.dealerCharacterId && chat.characterIds.includes(view.dealerCharacterId) ? view.dealerCharacterId : null;
     const posted = runtime.persistence
       .appendMessages(chatId, [
         {
-          role: "assistant",
+          role: teller,
           characterId: dealer,
-          content: outcomeText(outcome, view.config.chipMode === "none"),
+          content: isRoleplay(chat) ? outcomeLine(outcome) : outcomeText(outcome, view.config.chipMode === "none"),
           extra: { stripPokerHand: key },
         },
       ])
@@ -583,7 +752,7 @@ export async function activate({ app, api }: ActivationContext) {
         ? reactions
             .then(() =>
               runtime.persistence.appendMessages(chatId, [
-                { role: "assistant", characterId: dealer, content: recapText(outcome), extra: { stripPokerRecap: view.config.gameId } },
+                { role: teller, characterId: dealer, content: recapText(outcome), extra: { stripPokerRecap: view.config.gameId } },
               ]),
             )
             .then(([recap]) => (view.config.drawWhen === "manual" ? ("none" as const) : draw(async () => recap!.id)))
@@ -608,7 +777,7 @@ export async function activate({ app, api }: ActivationContext) {
           const chat = await runtime.persistence.getChat(chatId);
           if (!chat) return null;
           const seats = (await seatsFor(chatId, chat)).filter((seat) => !seat.minor);
-          const bots = botCharacterIds.filter((id) => seats.some((seat) => seat.seatId === id)).slice(0, 7);
+          const bots = botCharacterIds.filter((id) => seats.some((seat) => seat.seatId === id)).slice(0, MAX_BOTS);
           if (!bots.length || !seats.some((seat) => seat.seatId === humanSeatId)) return null;
           const clothing = Object.fromEntries(seats.map((seat) => [seat.seatId, seat.items]));
           const seatNames = Object.fromEntries(seats.map((seat) => [seat.seatId, seat.name]));
@@ -617,9 +786,120 @@ export async function activate({ app, api }: ActivationContext) {
         },
       }),
     );
+    // Conversation replies hear of the game from the Engine; a roleplay's hear of it from here.
+    cleanups.push(
+      api.registerPromptContext(async ({ chatId, mode, targetCharacterIds = [] }) => {
+        if (mode !== "roleplay") return null;
+        const state = await tables.load(chatId);
+        return state && tableContext(state, targetCharacterIds.length === 1 ? targetCharacterIds[0]! : null);
+      }),
+    );
     cleanups.push(
       await api.registerRoutes(
         [
+          {
+            // The table talk of the moment. The board asks after each turn; most of the time nobody has much to say.
+            method: "POST",
+            path: "/:chatId/talk",
+            async handler(_request, { params }) {
+              const { chatId = "" } = params;
+              const chat = await runtime.persistence.getChat(chatId);
+              if (!chat) return reply(404, { error: "Chat not found." });
+              if (app.activeGenerations?.has(chatId)) return { posted: false };
+              const posted = await shared(talking, chatId, () => talkNow(chatId, chat)).catch((error) => {
+                runtime.logger.warn(error, "[strip-poker] no table talk");
+                return false;
+              });
+              return { posted };
+            },
+          },
+          {
+            method: "GET",
+            path: "/:chatId/table/state",
+            async handler(_request, { params }) {
+              const found = await roleplayChat(params.chatId ?? "");
+              return "refused" in found ? found.refused : { view: await liveView(params.chatId!, found.chat) };
+            },
+          },
+          {
+            method: "POST",
+            path: "/:chatId/table/start",
+            async handler(_request, { params, body }) {
+              const { chatId = "" } = params;
+              const found = await roleplayChat(chatId);
+              if ("refused" in found) return found.refused;
+              const { chat } = found;
+              const wanted = strings(record(body).botCharacterIds);
+              const bots = chat.characterIds.filter((id) => wanted.includes(id)).slice(0, MAX_BOTS);
+              if (!bots.length) return reply(400, { error: "Strip Poker needs at least one character at the table." });
+              const human = humanSeatOf(chat);
+              const players = await playersIn(chat);
+              if ([human, ...bots].some((id) => players.get(id)?.minor)) {
+                return reply(403, { error: "A player's card gives an age under 18." });
+              }
+              const seats = [human, ...bots].map((seatId) => ({
+                seatId,
+                kind: seatId === human ? ("human" as const) : ("bot" as const),
+                displayName: players.get(seatId)?.name ?? "Player",
+              }));
+              let state: PokerState;
+              try {
+                const config = pokerEngine.normalizeConfig(record(body).config);
+                state = pokerEngine.setup(config, seats, Math.floor(Math.random() * 0x7fffffff));
+              } catch (error) {
+                return reply(400, { error: error instanceof Error ? error.message : "The game could not be set up." });
+              }
+              await tables.change(chatId, () => tables.save(chatId, state));
+              await pauseIllustrator(chatId).catch((error) => runtime.logger.warn(error, "[strip-poker] could not pause the Illustrator"));
+              return { ok: true, view: pokerEngine.publicView(state, human) };
+            },
+          },
+          {
+            method: "POST",
+            path: "/:chatId/table/move",
+            async handler(_request, { params, body }) {
+              const { chatId = "" } = params;
+              const found = await roleplayChat(chatId);
+              if ("refused" in found) return found.refused;
+              const human = humanSeatOf(found.chat);
+              return tables.change(chatId, async () => {
+                const state = await tables.load(chatId);
+                if (!state) return reply(404, { error: "No game at this table." });
+                const move = record(record(body).move) as unknown as Parameters<typeof pokerEngine.applyMove>[2];
+                const result = pokerEngine.applyMove(state, human, move);
+                if (!result.ok) {
+                  return reply(409, { error: result.error, legalMoves: result.legalMoves, view: pokerEngine.publicView(state, human) });
+                }
+                const next = result.state;
+                await tables.save(chatId, next);
+                return { ok: true, view: pokerEngine.publicView(next, human) };
+              });
+            },
+          },
+          {
+            // Plays one character's turn and answers with the table after it. The board asks again while it is a character's turn.
+            method: "POST",
+            path: "/:chatId/table/bot",
+            async handler(_request, { params }) {
+              const { chatId = "" } = params;
+              const found = await roleplayChat(chatId);
+              if ("refused" in found) return found.refused;
+              const state = await shared(moving, chatId, () => playBot(chatId, found.chat));
+              return { view: state && pokerEngine.publicView(state, humanSeatOf(found.chat)) };
+            },
+          },
+          {
+            method: "POST",
+            path: "/:chatId/table/resign",
+            async handler(_request, { params }) {
+              const { chatId = "" } = params;
+              const found = await roleplayChat(chatId);
+              if ("refused" in found) return found.refused;
+              await tables.change(chatId, () => tables.save(chatId, null));
+              await resumeIllustrator(chatId).catch((error) => runtime.logger.warn(error, "[strip-poker] could not put the Illustrator back"));
+              return { ok: true };
+            },
+          },
           {
             method: "GET",
             path: "/:chatId/seats",
@@ -638,11 +918,9 @@ export async function activate({ app, api }: ActivationContext) {
               if (!chat) return reply(404, { error: "Chat not found." });
               // The bot loop reads and writes this game while it runs.
               if (app.activeGenerations?.has(chatId)) return reply(409, { error: "The table is still playing." });
-              const { view } = (await engineCall("GET", `/api/turn-games/${encodeURIComponent(chatId)}/state`)) as {
-                view: PokerPublicView;
-              };
-              const outcome = view?.gameType === "strip-poker" ? view.lastOutcome : null;
-              if (!outcome || String(outcome.handNumber) !== hand) return reply(404, { error: "That hand is not over." });
+              const view = await liveView(chatId, chat);
+              const outcome = view?.lastOutcome;
+              if (!view || !outcome || String(outcome.handNumber) !== hand) return reply(404, { error: "That hand is not over." });
               const players = await playersIn(chat);
               if (outcome.table.some((seat) => players.get(seat.seatId)?.minor)) {
                 return reply(403, { error: "A player's card gives an age under 18." });
@@ -715,7 +993,7 @@ export async function activate({ app, api }: ActivationContext) {
             async handler(_request, { params }) {
               const chat = await runtime.persistence.getChat(params.chatId ?? "");
               if (!chat) return reply(404, { error: "Chat not found." });
-              const view = await liveView(params.chatId!);
+              const view = await liveView(params.chatId!, chat);
               if (!view) return reply(404, { error: "No game at this table." });
               const outcome = view.status !== "active" ? view.lastOutcome : null;
               const table = outcome ? outcome.table : tableOf(view);
@@ -735,7 +1013,7 @@ export async function activate({ app, api }: ActivationContext) {
               const chat = await runtime.persistence.getChat(chatId);
               if (!chat) return reply(404, { error: "Chat not found." });
               if (app.activeGenerations?.has(chatId)) return reply(409, { error: "The table is still playing." });
-              const view = await liveView(chatId);
+              const view = await liveView(chatId, chat);
               if (!view) return reply(404, { error: "No game at this table." });
               const { prompt, hand } = record(body);
               const outcome = hand !== undefined && view.lastOutcome?.handNumber === Number(hand) ? view.lastOutcome : null;
@@ -772,7 +1050,7 @@ export async function activate({ app, api }: ActivationContext) {
                 : async () => {
                     const [message] = await runtime.persistence.appendMessages(chatId, [
                       {
-                        role: "assistant" as const,
+                        role: isRoleplay(chat) ? ("narrator" as const) : ("assistant" as const),
                         characterId: null,
                         content: `**Strip Poker** — the table, hand ${view.handNumber}.`,
                         extra: { stripPokerPicture: gameId },

@@ -1,5 +1,5 @@
-// What the chat hears and sees after a hand: the outcome's text, the characters' reactions and the table's picture.
-// Text in, text out; server-entry.ts does the reading, the model calls and the posting.
+// What the chat hears and sees after a hand: the outcome's text and the table's picture. What the characters say is in
+// talk.ts. Text in, text out; server-entry.ts does the reading, the model calls and the posting.
 import { coversBody } from "../../../../shared/src/features/turn-games/strip-poker/clothing.js";
 import type { StripHandOutcome } from "../../../../shared/src/features/turn-games/strip-poker/types.js";
 
@@ -18,10 +18,10 @@ export interface StyleProfile {
   negativeTags?: unknown;
 }
 
-const list = (items: readonly string[]) =>
+export const list = (items: readonly string[]) =>
   items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 
-const nameIn = (outcome: Pick<StripHandOutcome, "table">, seatId: string) =>
+export const nameIn = (outcome: Pick<StripHandOutcome, "table">, seatId: string) =>
   outcome.table.find((seat) => seat.seatId === seatId)?.name ?? seatId;
 
 function wearingLine(seat: StripHandOutcome["table"][number], withChips: boolean): string {
@@ -52,6 +52,17 @@ export function outcomeText(outcome: StripHandOutcome, noChips: boolean): string
   return lines.join("\n");
 }
 
+/** The outcome in a roleplay: one line of narration, as the board beside the scene shows the rest. */
+export function outcomeLine(outcome: StripHandOutcome): string {
+  const winners = outcome.winnerSeatIds.map((id) => nameIn(outcome, id));
+  const how = outcome.byFold ? "as everyone else folds" : outcome.winningHand ? `with ${outcome.winningHand.toLowerCase().replace(/^(pair|straight|flush|full house|royal)/, "a $1")}` : "";
+  return `*${[
+    `${list(winners) || "Nobody"} ${winners.length > 1 ? "split" : "takes"} the hand${how ? ` ${how}` : ""}.`,
+    ...outcome.lost.map((loss) => `${nameIn(outcome, loss.seatId)} loses: ${list(loss.items)}.`),
+    ...outcome.outSeatIds.map((id) => `${nameIn(outcome, id)} is out of the game.`),
+  ].join(" ")}*`;
+}
+
 /** The message that closes a game: who won, and what everyone is left in. */
 export function recapText(outcome: StripHandOutcome): string {
   const winner = outcome.gameWinnerSeatId ? nameIn(outcome, outcome.gameWinnerSeatId) : null;
@@ -62,59 +73,6 @@ export function recapText(outcome: StripHandOutcome): string {
     "**How everyone ends up**",
     ...outcome.table.map((seat) => `- ${seat.name}: ${seat.wearing.length ? list(seat.wearing) : "nothing left"}`),
   ].join("\n");
-}
-
-/** One call for every character's reaction, so they can play off each other. */
-export function reactionMessages(
-  outcome: StripHandOutcome,
-  noChips: boolean,
-  players: readonly Player[],
-  recentChat: string,
-): Array<{ role: "system" | "user"; content: string }> {
-  return [
-    {
-      role: "system",
-      content: [
-        "You write the table talk of a strip poker game between adults in an ongoing group chat. Each character below reacts to the hand that just ended, in their own voice, with their own temper, humour and relationships.",
-        "Go by the facts of the hand. What each player is wearing right now is listed: never have anyone wear something they lost, or lose something they still wear. A player keeps what the list says they keep.",
-        "One to three sentences each, spoken and with short actions if that suits the chat. Write in the chat's language. Do not write for anyone who is not listed as a character, and do not decide what the user's persona says or does.",
-        'Answer with JSON only: {"reactions":[{"id":"<character id>","text":"<what they say>"}]}, one entry per character, in the order they would speak.',
-        "",
-        "# Characters",
-        ...players.map((player) => `## ${player.name} (id: ${player.id})\n${player.about}`),
-      ].join("\n"),
-    },
-    {
-      role: "user",
-      content: [
-        ...(recentChat ? ["# The chat so far", recentChat, ""] : []),
-        "# The hand that just ended",
-        outcomeText(outcome, noChips),
-        "",
-        "# What just came off",
-        ...(outcome.lost.length
-          ? outcome.lost.map((loss) => `- ${nameIn(outcome, loss.seatId)} just lost: ${list(loss.items)}`)
-          : ["- Nothing: nobody lost any clothing this hand."]),
-        "React to these exact items: who lost them and what that leaves them in.",
-        "",
-        "# What each player has lost so far",
-        ...outcome.table.map((seat) => `- ${seat.name}: ${seat.lost.length ? list(seat.lost) : "nothing"}`),
-      ].join("\n"),
-    },
-  ];
-}
-
-/** The model's answer as lines for characters who were asked, one each. */
-export function readReactions(parsed: unknown, players: readonly Player[]): Array<{ id: string; text: string }> {
-  const rows = Array.isArray(parsed) ? parsed : ((parsed as { reactions?: unknown } | null)?.reactions ?? []);
-  const seen = new Set<string>();
-  return (Array.isArray(rows) ? rows : []).flatMap((row: { id?: unknown; name?: unknown; text?: unknown } | null) => {
-    const player = players.find((p) => p.id === row?.id || p.name === row?.id || p.name === row?.name);
-    const text = typeof row?.text === "string" ? row.text.trim() : "";
-    if (!player || !text || seen.has(player.id)) return [];
-    seen.add(player.id);
-    return [{ id: player.id, text }];
-  });
 }
 
 const words = (value: unknown) => (typeof value === "string" ? value.trim() : "");

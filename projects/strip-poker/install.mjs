@@ -182,7 +182,7 @@ async function main() {
   const { version, target, backup } = install(root, packageFolder());
   console.log(`Strip Poker ${version} is installed in ${target}`);
   if (backup) console.log(`Backup: ${backup}`);
-  console.log("Start Marinara Engine, open a Conversation chat and type /strippoker.");
+  console.log("Start Marinara Engine, then type /strippoker in a chat. In a Roleplay chat, add Strip Poker under Chat Settings → Agents first.");
 }
 
 try {

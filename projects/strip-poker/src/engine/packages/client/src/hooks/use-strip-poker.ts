@@ -1,9 +1,12 @@
 // Hook: Turn-Game (Strip Poker) API, made by the shared turn-game hooks (turn-game-hooks.ts) as Poker's is, plus the
-// package's own routes: the players' starting clothes, and what follows each hand.
+// package's own routes: the players' starting clothes, the table talk, what follows each hand, and the whole table in a
+// Roleplay chat, where the Engine plays no turn games.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import type { PokerConfig, PokerMove, PokerPublicView } from "../../../shared/src/features/turn-games/strip-poker/types";
 import { api } from "../lib/api-client";
+import { useChatStore } from "../stores/chat.store";
 import { useStripPokerGameStore } from "../stores/strip-poker-game.store";
 import { createTurnGameHooks } from "./turn-game-hooks";
 import { chatKeys } from "./use-chats";
@@ -20,13 +23,70 @@ const stripPoker = createTurnGameHooks<PokerPublicView, PokerMove, StartStripPok
   store: useStripPokerGameStore,
   startError: "Failed to start the game",
   moveError: "Illegal move",
-  announcements: "while-playing",
 });
 
-export const useStripPokerState = stripPoker.useGameState;
-export const useStartStripPoker = stripPoker.useStart;
-export const useStripPokerMove = stripPoker.useMove;
-export const useResignStripPoker = stripPoker.useResign;
+/** Whether the open chat is a Roleplay chat, whose table the package keeps itself. */
+export const useIsRoleplay = (chatId: string) =>
+  useChatStore((s) => s.activeChat?.id === chatId && s.activeChat.mode === "roleplay");
+
+const tablePath = (chatId: string, part: string) => `/strip-poker/${encodeURIComponent(chatId)}/table/${part}`;
+const tableKey = (chatId: string) => ["strip-poker", "table", chatId];
+type TableAnswer = { view: PokerPublicView | null };
+const showTable = (chatId: string, { view }: TableAnswer) => {
+  const store = useStripPokerGameStore.getState();
+  if (view) store.setView(view, chatId);
+  else store.clearView(chatId);
+};
+
+// Each of these takes the Engine's route in a Conversation chat and the package's own in a Roleplay chat.
+
+export function useStripPokerState(chatId: string) {
+  const roleplay = useIsRoleplay(chatId);
+  stripPoker.useGameState(roleplay ? null : chatId);
+  useQuery({
+    queryKey: tableKey(chatId),
+    enabled: roleplay,
+    staleTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const answer = await api.get<TableAnswer>(tablePath(chatId, "state"));
+      showTable(chatId, answer);
+      return answer;
+    },
+  });
+}
+
+/** One change to a roleplay's table. */
+function useTableChange<B>(chatId: string, part: "start" | "move" | "resign", failed: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: B) => api.post<TableAnswer>(tablePath(chatId, part), body ?? {}),
+    onSuccess: (answer) => {
+      showTable(chatId, { view: answer.view ?? null });
+      // The server paused the Illustrator, or put it back (see useStripPokerMoment).
+      if (part !== "move") void qc.invalidateQueries({ queryKey: chatKeys.detail(chatId) });
+    },
+    onError: (error: unknown) => void toast.error(error instanceof Error ? error.message : failed),
+  });
+}
+
+export function useStartStripPoker(chatId: string) {
+  const engine = stripPoker.useStart(chatId);
+  const own = useTableChange<StartStripPokerBody>(chatId, "start", "Failed to start the game");
+  return useIsRoleplay(chatId) ? own : engine;
+}
+
+export function useStripPokerMove(chatId: string) {
+  const engine = stripPoker.useMove(chatId);
+  const own = useTableChange<{ move: PokerMove }>(chatId, "move", "Illegal move");
+  return useIsRoleplay(chatId) ? own : engine;
+}
+
+export function useResignStripPoker(chatId: string) {
+  const engine = stripPoker.useResign(chatId);
+  const own = useTableChange<void>(chatId, "resign", "Failed to end the game");
+  return useIsRoleplay(chatId) ? own : engine;
+}
 
 export interface StripPokerSeat {
   seatId: string;
@@ -185,6 +245,53 @@ export function useHandFollowUp(chatId: string, view: PokerPublicView | null, is
   }, [chatId, gameId, hand, isStreaming, qc]);
 
   return busy;
+}
+
+/**
+ * What happens between the user's turns: the table talk, and in a Roleplay chat the characters' moves, one after the
+ * other (in a Conversation chat the Engine plays those). `stalled` when a character's move didn't come through.
+ */
+export function useTableTurns(chatId: string, view: PokerPublicView | null, isStreaming: boolean) {
+  const qc = useQueryClient();
+  const roleplay = useIsRoleplay(chatId);
+  const [stalled, setStalled] = useState(false);
+  const [tries, setTries] = useState(0);
+  const playing = view?.status === "active" && !isStreaming;
+  const botTurn = playing && view.currentSeatId !== null && view.currentSeatId !== view.yourSeatId;
+  // In a Conversation chat a character's turn means that the Engine is about to play it.
+  const moment =
+    playing && (roleplay || !botTurn)
+      ? [view.config.gameId, view.handNumber, view.street, view.currentSeatId, view.potTotal, view.lastAction?.seatId, view.lastAction?.summary].join(":")
+      : null;
+
+  useEffect(() => {
+    if (moment === null) return;
+    let alive = true;
+    const base = `/strip-poker/${encodeURIComponent(chatId)}`;
+    const next = async () => {
+      setStalled(false);
+      const talk = await api.post<{ posted: boolean }>(`${base}/talk`).catch(() => null);
+      if (talk?.posted) {
+        void qc.invalidateQueries({ queryKey: chatKeys.messageCount(chatId) });
+        await qc.invalidateQueries({ queryKey: chatKeys.messages(chatId) });
+      }
+      if (!alive || !roleplay || !botTurn) return;
+      try {
+        const answer = await api.post<TableAnswer>(tablePath(chatId, "bot"));
+        if (alive) showTable(chatId, answer);
+      } catch {
+        if (alive) setStalled(true);
+      }
+    };
+    // A moment's grace, so a view that is replaced at once asks only once.
+    const timer = setTimeout(() => void next(), 150);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [chatId, moment, botTurn, roleplay, tries, qc]);
+
+  return { stalled, retry: () => setTries((n) => n + 1) };
 }
 
 /** The prompt the next picture of this table would be sent with, and whether it is kept covered (not editable). */

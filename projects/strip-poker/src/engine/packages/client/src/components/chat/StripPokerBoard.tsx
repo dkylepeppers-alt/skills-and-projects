@@ -1,10 +1,11 @@
-// StripPokerBoard — Poker's table (PokerBoard, Poker 1.0.10) with every player's clothing on it (conversation mode)
+// StripPokerBoard — Poker's table (PokerBoard, Poker 1.0.10) with every player's clothing on it
 // A real React component driven by the poker-game store (fed by
 // turn_game_state_patch SSE + an initial fetch). Renders the community cards,
 // every seat around the table, the viewer's own hole cards, a betting action
 // bar, and a recap after each hand. Cards are pure CSS (no image assets), matching
 // the visual language of ChessBoard / UnoBoard.
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, ImageIcon, X } from "lucide-react";
 import type { PokerMove, PokerStreet } from "../../../../shared/src/features/turn-games/strip-poker/types";
 import { useChatStore } from "../../stores/chat.store";
@@ -12,13 +13,16 @@ import { useStripPokerGameStore } from "../../stores/strip-poker-game.store";
 import {
   useDrawStripPokerPicture,
   useHandFollowUp,
+  useIsRoleplay,
   useResignStripPoker,
   useStripPokerMoment,
   useStripPokerPicturePrompt,
   useTablePictures,
   useStripPokerMove,
   useStripPokerState,
+  useTableTurns,
 } from "../../hooks/use-strip-poker";
+import { StripPokerSetup } from "./StripPokerSetup";
 
 interface Props {
   chatId: string;
@@ -266,9 +270,82 @@ function IllustratePanel({
   );
 }
 
+/**
+ * A place right above the message box of a Roleplay chat. There the Engine puts a package's view beside the chat, which
+ * squeezes it into a column; the message box's own column makes room for what is in it. Null until that column is found.
+ */
+function useRoleplayPlace(chatId: string, roleplay: boolean): HTMLElement | null {
+  const [place, setPlace] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!roleplay) return;
+    const host = document.createElement("div");
+    const settle = () => {
+      if (host.isConnected) return;
+      const column = document.querySelector(".mari-roleplay-input-column");
+      column?.prepend(host);
+      setPlace(column ? host : null);
+    };
+    settle();
+    // The Engine may draw the message box later, or anew.
+    const observer = new MutationObserver(settle);
+    observer.observe(document.querySelector('[data-component="ChatArea.Roleplay"]') ?? document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      host.remove();
+      setPlace(null);
+    };
+  }, [chatId, roleplay]);
+  return place;
+}
+
+/**
+ * Makes /strippoker open the setup in a Roleplay chat. The Engine offers a game's command in Conversation chats only and
+ * would send it as a message here, so it is taken out of the message box just before that.
+ */
+function useRoleplayCommand(chatId: string, roleplay: boolean, onCommand: () => void) {
+  const run = useRef(onCommand);
+  run.current = onCommand;
+  useEffect(() => {
+    if (!roleplay) return;
+    const take = (event: Event) => {
+      const box = document.querySelector<HTMLTextAreaElement>(".mari-roleplay-input-column textarea[data-chat-composer]");
+      if (!box || box.dataset.chatId !== chatId || box.value.trim().toLowerCase() !== "/strippoker") return;
+      event.preventDefault();
+      event.stopPropagation();
+      box.value = "";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      run.current();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      const typing = event.target instanceof HTMLTextAreaElement && event.target.dataset.chatComposer !== undefined;
+      if (typing && event.key === "Enter" && !event.shiftKey && !event.isComposing) take(event);
+    };
+    const onClick = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest(".mari-roleplay-input-column .mari-chat-send-btn")) take(event);
+    };
+    // On the way down, so before the Engine's own handlers.
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [chatId, roleplay]);
+}
+
 // component
 
+/** The card colour with nothing showing through it: a theme may make it translucent. */
+const SOLID_CARD = "linear-gradient(var(--card), var(--card)), var(--background)";
+
 export function StripPokerBoard({ chatId }: Props) {
+  const roleplay = useIsRoleplay(chatId);
+  const place = useRoleplayPlace(chatId, roleplay);
+  if (!roleplay) return <Board chatId={chatId} />;
+  return place && createPortal(<Board chatId={chatId} />, place);
+}
+
+function Board({ chatId }: Props) {
   const current = useStripPokerGameStore((s) => s.current);
   const streaming = useChatStore((s) => s.isStreaming);
   const streamingChatId = useChatStore((s) => s.streamingChatId);
@@ -281,6 +358,16 @@ export function StripPokerBoard({ chatId }: Props) {
   useStripPokerState(chatId);
 
   const view = active ? current : null;
+  const roleplay = useIsRoleplay(chatId);
+  const [setup, setSetup] = useState(false);
+  // Done once the cards are dealt, or the setup would be back when the game ends.
+  const dealt = view !== null;
+  useEffect(() => {
+    if (dealt) setSetup(false);
+  }, [dealt]);
+  // With a game on the table already, the command unfolds it.
+  useRoleplayCommand(chatId, roleplay, () => (view ? setCollapsed(false) : setSetup(true)));
+  const { stalled, retry } = useTableTurns(chatId, view, isStreaming);
   // The hand's outcome and reactions go into the chat before the next hand is dealt.
   const reacting = useHandFollowUp(chatId, view, isStreaming);
   const { drawing, failedHand } = useTablePictures(chatId, view?.config.gameId ?? "");
@@ -304,8 +391,7 @@ export function StripPokerBoard({ chatId }: Props) {
   // hand, a new street, turn passing, or the legal bet/raise window moving) —
   // a stale amount from a prior street could exceed the new maxTo. Keyed off
   // those fields rather than the whole `view` so an unrelated state patch
-  // (e.g. a dealer-announcement drain) can't wipe a partially typed amount
-  // mid-turn.
+  // can't wipe a partially typed amount mid-turn.
   useEffect(() => {
     if (!yourActions) return;
     setBetInput(String(minFloor));
@@ -318,7 +404,7 @@ export function StripPokerBoard({ chatId }: Props) {
   );
   const betAmount = clampBet(Number(betInput));
 
-  if (!view) return null;
+  if (!view) return setup ? <StripPokerSetup chatId={chatId} open onClose={() => setSetup(false)} /> : null;
 
   const submit = (m: PokerMove) => {
     if (disabled) return;
@@ -344,7 +430,10 @@ export function StripPokerBoard({ chatId }: Props) {
   const endGame = () => resign.mutate(undefined, { onSuccess: () => void moment("end") });
 
   return (
-    <div className="mx-2 mb-1 rounded-xl border border-[var(--border)] bg-[var(--card)] p-2 shadow-sm">
+    <div className={`${roleplay ? "" : "mx-2 "}mb-1 rounded-xl border border-[var(--border)] bg-[var(--card)] p-2 shadow-sm`}
+      // In a roleplay the board lies over the chat, and a theme's card colour may let the text through.
+      style={roleplay ? { background: SOLID_CARD } : undefined}
+    >
       {/* Header: hand/street/blinds + pot chip + turn indicator + end control */}
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--muted-foreground)]">
         <span className="font-semibold text-[var(--foreground)]">
@@ -393,7 +482,12 @@ export function StripPokerBoard({ chatId }: Props) {
           >
             {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </button>
-          {view.status === "active" && (
+          {stalled && (
+            <button type="button" onClick={retry} className="rounded px-1.5 py-0.5 text-amber-600 hover:bg-[var(--muted)]">
+              Try the move again
+            </button>
+          )}
+          {view.status === "active" && !stalled && (
             <span className={isMyTurn ? "font-semibold text-[var(--primary)] animate-pulse" : ""}>
               {isMyTurn ? "Your turn" : `${currentSeat?.displayName ?? "…"} is thinking…`}
             </span>
@@ -412,9 +506,10 @@ export function StripPokerBoard({ chatId }: Props) {
         </div>
       </div>
 
-      {/* Everything below the header scrolls inside a capped height, so the chat above stays in view. */}
+      {/* Everything below the header scrolls inside a capped height, so the chat above stays in view. An inline style: the
+          Engine's stylesheet has only the classes that the Engine itself uses. */}
       {!collapsed && (
-      <div className="max-h-[42dvh] overflow-y-auto overscroll-contain">
+      <div className="overflow-y-auto overscroll-contain" style={{ maxHeight: "50dvh" }}>
       {illustrate && (
         <IllustratePanel
           key={illustrate.hand ?? "table"}
@@ -447,6 +542,86 @@ export function StripPokerBoard({ chatId }: Props) {
           <CardFace key={i} code={view.communityCodes[i]} size="lg" />
         ))}
       </div>
+
+      {/* Showdown recap */}
+      {view.status !== "active" && view.handResults && (
+        <div className="mt-2 space-y-2 rounded-lg border border-[var(--border)] bg-[var(--muted)]/25 p-2">
+          <div className="text-xs font-semibold text-[var(--foreground)]">Hand {view.handNumber}</div>
+          {view.handResults.reveals.length > 0 && (
+            <div className="space-y-1.5">
+              {view.handResults.reveals.map((reveal) => {
+                const seat = view.seats.find((s) => s.seatId === reveal.seatId);
+                return (
+                  <div key={reveal.seatId} className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="w-24 shrink-0 truncate font-medium text-[var(--foreground)]">
+                      {seat?.displayName ?? reveal.seatId}
+                    </span>
+                    <div className="flex gap-1">
+                      {reveal.holeCards.map((card, i) => {
+                        const code = codeFromCard(card);
+                        return <CardFace key={i} code={code} size="sm" highlight={reveal.bestFiveCodes.includes(code)} />;
+                      })}
+                    </div>
+                    <span className="text-[var(--muted-foreground)]">{reveal.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div className="space-y-0.5">
+            {view.handResults.potAwards.map((award, i) => {
+              const seat = view.seats.find((s) => s.seatId === award.seatId);
+              return (
+                <div key={i} className="text-xs text-[var(--foreground)]">
+                  {seat?.displayName ?? award.seatId}{" "}
+                  {noChips
+                    ? "wins the hand"
+                    : award.uncalled
+                      ? `takes back an uncalled ${award.amount}`
+                      : `wins ${award.amount} (${award.label}${award.chips === award.amount ? "" : `, ${award.chips} in chips`})`}
+                </div>
+              );
+            })}
+            {outcome?.lost.map((loss) => (
+              <div key={loss.seatId} className="text-xs font-semibold text-amber-600">
+                {nameOf(loss.seatId)} loses {loss.items.join(", ")}
+              </div>
+            ))}
+            {outcome?.outSeatIds.map((seatId) => (
+              <div key={seatId} className="text-xs text-[var(--muted-foreground)]">
+                {nameOf(seatId)} is out of the game
+              </div>
+            ))}
+          </div>
+          {failedHand !== null && outcome && failedHand === outcome.handNumber && (
+            <div className="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">
+              The picture for this hand didn't come through.
+              <ActionButton onClick={() => setIllustrate({ hand: outcome.handNumber })}>Redraw</ActionButton>
+            </div>
+          )}
+          {yourActions?.canNextHand && (
+            <ActionButton highlight disabled={disabled || reacting} onClick={() => submit({ type: "next_hand" })}>
+              {reacting ? "Reacting…" : "Next hand"}
+            </ActionButton>
+          )}
+        </div>
+      )}
+
+      {/* Your hole cards + hand label */}
+      {view.yourSeatId && (
+        <div className="mb-2 flex items-center gap-3 rounded-lg bg-[var(--muted)]/25 p-2">
+          <div className="flex gap-1.5">
+            <CardFace code={view.yourHoleCards[0]?.code} size="xl" />
+            <CardFace code={view.yourHoleCards[1]?.code} size="xl" />
+          </div>
+          <div className="leading-tight">
+            <div className="text-[0.7rem] text-[var(--muted-foreground)]">Your hand</div>
+            {view.yourHandLabel && (
+              <div className="text-sm font-semibold text-[var(--foreground)]">{view.yourHandLabel}</div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Seats, in table order */}
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -505,25 +680,9 @@ export function StripPokerBoard({ chatId }: Props) {
         })}
       </div>
 
-      {/* Your hole cards + hand label */}
-      {view.yourSeatId && (
-        <div className="mb-2 flex items-center gap-3 rounded-lg bg-[var(--muted)]/25 p-2">
-          <div className="flex gap-1.5">
-            <CardFace code={view.yourHoleCards[0]?.code} size="xl" />
-            <CardFace code={view.yourHoleCards[1]?.code} size="xl" />
-          </div>
-          <div className="leading-tight">
-            <div className="text-[0.7rem] text-[var(--muted-foreground)]">Your hand</div>
-            {view.yourHandLabel && (
-              <div className="text-sm font-semibold text-[var(--foreground)]">{view.yourHandLabel}</div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Action bar */}
+      {/* Action bar, in reach however far the table is scrolled */}
       {isMyTurn && !disabled && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 py-1" style={{ position: "sticky", bottom: 0, background: SOLID_CARD }}>
           {yourActions?.canFold && <ActionButton onClick={() => submit({ type: "fold" })}>Fold</ActionButton>}
           {yourActions?.canCheck && <ActionButton onClick={() => submit({ type: "check" })}>Check</ActionButton>}
           {yourActions?.canCall && (
@@ -598,70 +757,6 @@ export function StripPokerBoard({ chatId }: Props) {
                 <span className="text-xs text-amber-600">puts up clothing</span>
               )}
             </div>
-          )}
-        </div>
-      )}
-
-      {/* Showdown recap */}
-      {view.status !== "active" && view.handResults && (
-        <div className="mt-2 space-y-2 rounded-lg border border-[var(--border)] bg-[var(--muted)]/25 p-2">
-          <div className="text-xs font-semibold text-[var(--foreground)]">Hand {view.handNumber}</div>
-          {view.handResults.reveals.length > 0 && (
-            <div className="space-y-1.5">
-              {view.handResults.reveals.map((reveal) => {
-                const seat = view.seats.find((s) => s.seatId === reveal.seatId);
-                return (
-                  <div key={reveal.seatId} className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="w-24 shrink-0 truncate font-medium text-[var(--foreground)]">
-                      {seat?.displayName ?? reveal.seatId}
-                    </span>
-                    <div className="flex gap-1">
-                      {reveal.holeCards.map((card, i) => {
-                        const code = codeFromCard(card);
-                        return <CardFace key={i} code={code} size="sm" highlight={reveal.bestFiveCodes.includes(code)} />;
-                      })}
-                    </div>
-                    <span className="text-[var(--muted-foreground)]">{reveal.label}</span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          <div className="space-y-0.5">
-            {view.handResults.potAwards.map((award, i) => {
-              const seat = view.seats.find((s) => s.seatId === award.seatId);
-              return (
-                <div key={i} className="text-xs text-[var(--foreground)]">
-                  {seat?.displayName ?? award.seatId}{" "}
-                  {noChips
-                    ? "wins the hand"
-                    : award.uncalled
-                      ? `takes back an uncalled ${award.amount}`
-                      : `wins ${award.amount} (${award.label}${award.chips === award.amount ? "" : `, ${award.chips} in chips`})`}
-                </div>
-              );
-            })}
-            {outcome?.lost.map((loss) => (
-              <div key={loss.seatId} className="text-xs font-semibold text-amber-600">
-                {nameOf(loss.seatId)} loses {loss.items.join(", ")}
-              </div>
-            ))}
-            {outcome?.outSeatIds.map((seatId) => (
-              <div key={seatId} className="text-xs text-[var(--muted-foreground)]">
-                {nameOf(seatId)} is out of the game
-              </div>
-            ))}
-          </div>
-          {failedHand !== null && outcome && failedHand === outcome.handNumber && (
-            <div className="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">
-              The picture for this hand didn't come through.
-              <ActionButton onClick={() => setIllustrate({ hand: outcome.handNumber })}>Redraw</ActionButton>
-            </div>
-          )}
-          {yourActions?.canNextHand && (
-            <ActionButton highlight disabled={disabled || reacting} onClick={() => submit({ type: "next_hand" })}>
-              {reacting ? "Reacting…" : "Next hand"}
-            </ActionButton>
           )}
         </div>
       )}

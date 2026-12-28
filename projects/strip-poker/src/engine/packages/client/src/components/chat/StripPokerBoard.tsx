@@ -4,9 +4,9 @@
 // every seat around the table, the viewer's own hole cards, a betting action
 // bar, and a recap after each hand. Cards are pure CSS (no image assets), matching
 // the visual language of ChessBoard / UnoBoard.
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronUp, ImageIcon, Spade, X } from "lucide-react";
+import { ChevronDown, ChevronUp, ImageIcon, X } from "lucide-react";
 import type { PokerMove, PokerStreet } from "../../../../shared/src/features/turn-games/strip-poker/types";
 import { useChatStore } from "../../stores/chat.store";
 import { useStripPokerGameStore } from "../../stores/strip-poker-game.store";
@@ -298,22 +298,39 @@ function useRoleplayPlace(chatId: string, roleplay: boolean): HTMLElement | null
   return place;
 }
 
-/** How a game starts in a Roleplay chat, whose message box knows no /strippoker. */
-function RoleplayStart({ chatId }: Props) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="mb-1 flex justify-center">
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-3 py-1 text-xs font-medium text-[var(--foreground)] shadow-sm hover:bg-[var(--muted)]"
-      >
-        <Spade className="h-3.5 w-3.5" />
-        Strip Poker
-      </button>
-      {open && <StripPokerSetup chatId={chatId} open onClose={() => setOpen(false)} />}
-    </div>
-  );
+/**
+ * Makes /strippoker open the setup in a Roleplay chat. The Engine offers a game's command in Conversation chats only and
+ * would send it as a message here, so it is taken out of the message box just before that.
+ */
+function useRoleplayCommand(chatId: string, roleplay: boolean, onCommand: () => void) {
+  const run = useRef(onCommand);
+  run.current = onCommand;
+  useEffect(() => {
+    if (!roleplay) return;
+    const take = (event: Event) => {
+      const box = document.querySelector<HTMLTextAreaElement>(".mari-roleplay-input-column textarea[data-chat-composer]");
+      if (!box || box.dataset.chatId !== chatId || box.value.trim().toLowerCase() !== "/strippoker") return;
+      event.preventDefault();
+      event.stopPropagation();
+      box.value = "";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      run.current();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      const typing = event.target instanceof HTMLTextAreaElement && event.target.dataset.chatComposer !== undefined;
+      if (typing && event.key === "Enter" && !event.shiftKey && !event.isComposing) take(event);
+    };
+    const onClick = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest(".mari-roleplay-input-column .mari-chat-send-btn")) take(event);
+    };
+    // On the way down, so before the Engine's own handlers.
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [chatId, roleplay]);
 }
 
 // component
@@ -342,6 +359,14 @@ function Board({ chatId }: Props) {
 
   const view = active ? current : null;
   const roleplay = useIsRoleplay(chatId);
+  const [setup, setSetup] = useState(false);
+  // Done once the cards are dealt, or the setup would be back when the game ends.
+  const dealt = view !== null;
+  useEffect(() => {
+    if (dealt) setSetup(false);
+  }, [dealt]);
+  // With a game on the table already, the command unfolds it.
+  useRoleplayCommand(chatId, roleplay, () => (view ? setCollapsed(false) : setSetup(true)));
   const { stalled, retry } = useTableTurns(chatId, view, isStreaming);
   // The hand's outcome and reactions go into the chat before the next hand is dealt.
   const reacting = useHandFollowUp(chatId, view, isStreaming);
@@ -379,7 +404,7 @@ function Board({ chatId }: Props) {
   );
   const betAmount = clampBet(Number(betInput));
 
-  if (!view) return roleplay ? <RoleplayStart chatId={chatId} /> : null;
+  if (!view) return setup ? <StripPokerSetup chatId={chatId} open onClose={() => setSetup(false)} /> : null;
 
   const submit = (m: PokerMove) => {
     if (disabled) return;

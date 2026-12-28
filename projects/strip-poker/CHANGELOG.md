@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1 — 2026-12-28
+
+- `/strippoker` starts a game in Roleplay chats too. The Strip Poker button above the message box is gone.
+
 ## 1.3.0 — 2026-12-28
 
 - Strip Poker can be played in Roleplay chats: a button above the message box starts it, results are narration, reactions

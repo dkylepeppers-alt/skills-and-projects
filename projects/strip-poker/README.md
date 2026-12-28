@@ -29,7 +29,7 @@ chat, see [In a roleplay](#in-a-roleplay).
 
 - The script checks every file against the manifest first, and stops if one differs or if the Engine is running. If your
   Engine isn't on port 7860, add `--port <port>`.
-- It copies the package to `capability-packages/versions/strip-poker/1.3.0/` and lists it in
+- It copies the package to `capability-packages/versions/strip-poker/1.3.1/` and lists it in
   `capability-packages/installed.json`. The old list is kept as `installed.json.before-strip-poker-<time>`.
 - Strip Poker goes first in that list. The Engine opens the first game whose name is in a message, and "strip poker" also
   contains "poker".
@@ -90,8 +90,8 @@ Otherwise the picture keeps 1.0.0's covered look and the prompt is shown as it i
 
 ## In a roleplay
 
-Add Strip Poker under Chat Settings → Agents, with agents turned on. A *Strip Poker* button appears above the message box;
-it opens the same setup, and the board takes its place.
+Add Strip Poker under Chat Settings → Agents, with agents turned on, then type `/strippoker`. It opens the same setup, and
+the board appears above the message box. The Engine's command suggestions don't list it in Roleplay, so type it in full.
 
 - The result of a hand is one line of narration, and the characters react in the scene's own style. Where one narrator
   voices the group, that is one passage; where characters reply individually, each writes their own.

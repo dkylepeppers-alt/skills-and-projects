@@ -1,0 +1,20 @@
+[
+  {
+    "id": "strip-poker",
+    "name": "Strip Poker",
+    "description": "Play Texas Hold'em with your characters, with clothing as a stake. Type /strippoker to start. In a Conversation chat, add it under Chat Settings → Agents → Commands only to let characters start a game. In a Roleplay chat, add it under Chat Settings → Agents first.",
+    "author": "dkylepeppers-alt",
+    "phase": "pre_generation",
+    "enabledByDefault": false,
+    "category": "misc",
+    "runtimeDisabled": true,
+    "modeAllowlist": [
+      "conversation",
+      "roleplay"
+    ],
+    "defaultTools": [],
+    "defaultSettings": {},
+    "defaultPromptTemplate": "",
+    "execution": "feature"
+  }
+]

@@ -11,7 +11,7 @@ const PNG = "iVBORw0KGgo=";
 
 async function host({ outfits = {}, cards = {}, connections, agents = [], metadata = {}, reactions, paint, generating = false } = {}) {
   const chat = { characterIds: ["b", "c"], personaId: "a", connectionId: "chat-model", metadata };
-  const calls = { requests: [], model: [], warnings: [] };
+  const calls = { requests: [], model: [], warnings: [], metadata: [] };
   const messages = [{ id: "m0", role: "user", characterId: null, content: "Deal me in.", extra: "{}" }];
   const game = { view: null, state: null };
   const images = { save: (chatId) => `${chatId}/table.png`, addToChatGallery: async () => ({ id: "g1" }) };
@@ -58,6 +58,11 @@ async function host({ outfits = {}, cards = {}, connections, agents = [], metada
         },
         persistence: {
           getChat: async (id) => (id === "chat" ? chat : null),
+          async updateChatMetadata(input) {
+            assert.equal(input.chatId, "chat");
+            calls.metadata.push(input.metadata);
+            chat.metadata = input.metadata;
+          },
           listMessages: async () => [...messages],
           async appendMessages(_chatId, inputs) {
             const added = inputs.map((input, i) => ({ id: `m${messages.length + i}`, ...input, extra: JSON.stringify(input.extra ?? {}) }));
@@ -399,5 +404,40 @@ describe("after a hand", () => {
     busy.finishHand(NO_CHIPS, "b>a>c");
     assert.equal((await busy.request("POST", "/chat/hands/1")).status, 409);
     assert.equal(engine.messages.length + busy.messages.length, 2);
+  });
+});
+
+describe("the Illustrator", () => {
+  const ON = { enableAgents: true, activeAgentIds: ["tracker", "illustrator", "custom-gallery-illustrator-1"] };
+  test("a game takes it off the chat and its end puts it back", async () => {
+    const engine = await host({ metadata: { ...ON } });
+    await engine.request("POST", "/chat/game/start");
+    assert.deepEqual(engine.chat.metadata.activeAgentIds, ["tracker"]);
+    await engine.request("POST", "/chat/game/end");
+    assert.deepEqual(engine.chat.metadata.activeAgentIds, ["tracker", "illustrator", "custom-gallery-illustrator-1"]);
+    assert.equal(engine.chat.metadata.stripPokerPausedAgents, undefined);
+  });
+  test("a chat without it is left exactly as it was", async () => {
+    const engine = await host({ metadata: { enableAgents: true, activeAgentIds: ["tracker"] } });
+    await engine.request("POST", "/chat/game/start");
+    await engine.request("POST", "/chat/game/end");
+    assert.deepEqual(engine.calls.metadata, []);
+  });
+  test("after an abandoned game the next game's end still puts it back", async () => {
+    const engine = await host({ metadata: { ...ON } });
+    await engine.request("POST", "/chat/game/start");
+    await engine.request("POST", "/chat/game/start");
+    await engine.request("POST", "/chat/game/end");
+    const ids = engine.chat.metadata.activeAgentIds;
+    assert.equal(ids.filter((id) => id === "illustrator").length, 1);
+    assert.equal(ids.length, 3);
+  });
+  test("a character's start pauses it, and the game's last hand brings it back", async () => {
+    const engine = await host({ metadata: { ...ON } });
+    await engine.command.startConfig({ chatId: "chat", botCharacterIds: ["b", "c"], humanSeatId: "a" });
+    assert.deepEqual(engine.chat.metadata.activeAgentIds, ["tracker"]);
+    engine.finishHand({ chipMode: "none", clothing: { a: ["hat"], b: ["hat", "coat"], c: ["hat"] } }, "b>a>c");
+    await posted(engine);
+    assert.deepEqual(engine.chat.metadata.activeAgentIds, ["tracker", "illustrator", "custom-gallery-illustrator-1"]);
   });
 });

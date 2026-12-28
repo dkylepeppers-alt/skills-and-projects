@@ -63,6 +63,7 @@ interface Runtime {
       chatId: string,
       inputs: Array<{ role: "assistant"; characterId: string | null; content: string; extra?: Json }>,
     ): Promise<Array<{ id: string }>>;
+    updateChatMetadata(input: { chatId: string; metadata: Json; updatedAt: string }): Promise<void>;
   };
   resources: {
     getCharacters(ids: string[]): Promise<CardRow[]>;
@@ -129,6 +130,8 @@ const PICTURE = { width: 1216, height: 832 };
 const MAX_REFERENCES = 4;
 /** The longest prompt a user may send. */
 const MAX_PROMPT_CHARS = 4000;
+/** Where the chat keeps the agents a game took off. */
+const PAUSED_KEY = "stripPokerPausedAgents";
 const NAME = "strip poker table";
 const OVERRIDE_ID = "avatar:strip-poker-table";
 
@@ -333,6 +336,46 @@ export async function activate({ app, api }: ActivationContext) {
     return profile.baseStyle === "auto" ? { negativeTags: profile.negativeTags } : profile;
   }
 
+  /**
+   * Takes the chat's illustrating agents (the Illustrator, and any other whose id names it) off while a game runs, so
+   * their pictures don't compete with the table's. Which ones were taken off is kept in the chat, so a game that was
+   * abandoned leaves them to be put back when the next one ends.
+   */
+  async function pauseIllustrator(chatId: string) {
+    const chat = await runtime.persistence.getChat(chatId);
+    if (!chat) return;
+    const metadata = record(chat.metadata);
+    const active = Array.isArray(metadata.activeAgentIds) ? metadata.activeAgentIds.filter((id) => typeof id === "string") : [];
+    const paused = active.filter((id) => /illustrator/i.test(id));
+    if (!paused.length) return;
+    const before = Array.isArray(metadata[PAUSED_KEY]) ? (metadata[PAUSED_KEY] as string[]) : [];
+    await runtime.persistence.updateChatMetadata({
+      chatId,
+      metadata: {
+        ...metadata,
+        activeAgentIds: active.filter((id) => !paused.includes(id)),
+        [PAUSED_KEY]: [...new Set([...before, ...paused])],
+      },
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  /** Puts back the agents a game took off, where they were in the list as far as it can. */
+  async function resumeIllustrator(chatId: string) {
+    const chat = await runtime.persistence.getChat(chatId);
+    if (!chat) return;
+    const metadata = record(chat.metadata);
+    const paused = Array.isArray(metadata[PAUSED_KEY]) ? (metadata[PAUSED_KEY] as unknown[]).filter((id) => typeof id === "string") : [];
+    if (!paused.length && !(PAUSED_KEY in metadata)) return;
+    const active = Array.isArray(metadata.activeAgentIds) ? metadata.activeAgentIds.filter((id) => typeof id === "string") : [];
+    const { [PAUSED_KEY]: _done, ...rest } = metadata;
+    await runtime.persistence.updateChatMetadata({
+      chatId,
+      metadata: { ...rest, activeAgentIds: [...active, ...paused.filter((id) => !active.includes(id))] },
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
   /** The chats a picture is being drawn for, with how many are under way. */
   const drawing = new Map<string, number>();
   /** The last picture of each game, by `chatId:gameId`: the next one starts from it. */
@@ -495,6 +538,11 @@ export async function activate({ app, api }: ActivationContext) {
         },
       ])
       .then(([message]) => message!.id);
+    if (outcome.gameOver) {
+      posted
+        .then(() => resumeIllustrator(chatId))
+        .catch((error) => runtime.logger.warn(error, "[strip-poker] could not put the Illustrator back"));
+    }
     return {
       posted,
       // Neither may stop the game: a failure is logged and the next hand goes on.
@@ -530,6 +578,7 @@ export async function activate({ app, api }: ActivationContext) {
           if (!bots.length || !seats.some((seat) => seat.seatId === humanSeatId)) return null;
           const clothing = Object.fromEntries(seats.map((seat) => [seat.seatId, seat.items]));
           const seatNames = Object.fromEntries(seats.map((seat) => [seat.seatId, seat.name]));
+          await pauseIllustrator(chatId).catch((error) => runtime.logger.warn(error, "[strip-poker] could not pause the Illustrator"));
           return { config: { chipMode: "normal", clothing, seatNames, gameId: crypto.randomUUID() }, botCharacterIds: bots };
         },
       }),
@@ -579,6 +628,17 @@ export async function activate({ app, api }: ActivationContext) {
               }
               await follow.posted;
               return { posted: true };
+            },
+          },
+          {
+            method: "POST",
+            path: "/:chatId/game/:moment",
+            async handler(_request, { params }) {
+              const { chatId = "", moment } = params;
+              if (moment !== "start" && moment !== "end") return reply(404, { error: "Unknown moment." });
+              if (!(await runtime.persistence.getChat(chatId))) return reply(404, { error: "Chat not found." });
+              await (moment === "start" ? pauseIllustrator(chatId) : resumeIllustrator(chatId));
+              return { ok: true };
             },
           },
           {

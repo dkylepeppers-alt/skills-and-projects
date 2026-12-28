@@ -132,6 +132,8 @@ function creditOf(state: PokerState, seatId: string): number {
 }
 /** Everything the seat can still bet: chips, unused clothing value in the pot, and what they are wearing. */
 function reachOf(state: PokerState, seatId: string): number {
+  // A no-chips game dealt before 1.2.0 counts an article at its old chip value: it keeps 1.1's fold-or-check rules.
+  if (noChips(state) && state.config.itemValue !== 1) return 0;
   return stackOf(state, seatId) + creditOf(state, seatId) + itemsOf(state, seatId, "worn").length * state.config.itemValue;
 }
 /** What a seat has left between hands, for ranking players. */

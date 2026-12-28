@@ -239,6 +239,12 @@ describe("no chips", () => {
     assert.equal(items(state, "a", "lost").length, 2);
     assert.equal(items(state, "a", "worn").length, 3);
   });
+  test("a no-chips game begun before bets in articles keeps to fold and check", () => {
+    const config = { ...engine.normalizeConfig(none({ a: 3, b: 3 })), itemValue: 100 };
+    const state = engine.setup(config, table("a", "b"), 1);
+    const id = engine.currentSeat(state);
+    assert.deepEqual(engine.legalMoves(state, id).map((move) => move.type), ["fold", "check"]);
+  });
   test("the model is told it may bet articles", () => {
     const state = deal(engine, table("a", "b"), none({ a: 3, b: 3 }), "a>b");
     const text = engine.describeForModel(state, engine.currentSeat(state)).instructions;

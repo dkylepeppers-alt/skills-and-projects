@@ -1,6 +1,6 @@
 // Hook: Turn-Game (Strip Poker) API, made by the shared turn-game hooks (turn-game-hooks.ts) as Poker's is, plus the
 // package's own routes: the players' starting clothes, and what follows each hand.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PokerConfig, PokerMove, PokerPublicView } from "../../../shared/src/features/turn-games/strip-poker/types";
 import { api } from "../lib/api-client";
@@ -47,13 +47,60 @@ export function useSaveStripPokerAge(chatId: string) {
   return useMutation({
     mutationFn: ({ seatId, age }: { seatId: string; age: number }) =>
       api.post(`/strip-poker/${encodeURIComponent(chatId)}/seats/${encodeURIComponent(seatId)}/age`, { age }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["strip-poker", "seats", chatId] }),
+    // Set the mark in place: reading the seats again would guess the unedited clothes again.
+    onSuccess: (_answer, { seatId }) =>
+      qc.setQueryData<{ seats: StripPokerSeat[] }>(["strip-poker", "seats", chatId], (current) =>
+        current ? { seats: current.seats.map((seat) => (seat.seatId === seatId ? { ...seat, blanket: false } : seat)) } : current,
+      ),
   });
 }
 
-/** Tells the server a game started or ended here, so the Illustrator is paused for it and put back after. */
-export function postStripPokerMoment(chatId: string, moment: "start" | "end") {
-  return api.post(`/strip-poker/${encodeURIComponent(chatId)}/game/${moment}`).catch(() => null);
+/**
+ * Tells the server a game started or ended here, so the Illustrator is paused for it and put back after, then reads the
+ * chat again: Chat Settings would otherwise save its stale agent list over the change.
+ */
+export function useStripPokerMoment(chatId: string) {
+  const qc = useQueryClient();
+  return useCallback(
+    async (moment: "start" | "end") => {
+      await api.post(`/strip-poker/${encodeURIComponent(chatId)}/game/${moment}`).catch(() => null);
+      await qc.invalidateQueries({ queryKey: chatKeys.detail(chatId) });
+    },
+    [chatId, qc],
+  );
+}
+
+export type PictureState = "drawing" | "ready" | "failed" | "none";
+
+// Every picture of every table, by `chatId:gameId:hand` (or `:manual-N`), for as long as the page is open: a picture
+// outlives the hand it was asked for, which is over long before it is drawn.
+const pictures = new Map<string, PictureState>();
+const pictureListeners = new Set<() => void>();
+let pictureVersion = 0;
+let manualDraws = 0;
+function setPicture(key: string, state: PictureState) {
+  pictures.set(key, state);
+  pictureVersion += 1;
+  for (const listener of pictureListeners) listener();
+}
+const subscribePictures = (listener: () => void) => {
+  pictureListeners.add(listener);
+  return () => void pictureListeners.delete(listener);
+};
+
+/** Whether any picture of this game is being drawn, and the last hand whose picture failed (for Redraw). */
+export function useTablePictures(chatId: string, gameId: string): { drawing: boolean; failedHand: number | null } {
+  useSyncExternalStore(subscribePictures, () => pictureVersion);
+  const prefix = `${chatId}:${gameId}:`;
+  let drawing = false;
+  let failedHand: number | null = null;
+  for (const [key, state] of pictures) {
+    if (!key.startsWith(prefix)) continue;
+    if (state === "drawing") drawing = true;
+    const hand = Number(key.slice(prefix.length));
+    if (state === "failed" && Number.isInteger(hand)) failedHand = Math.max(failedHand ?? hand, hand);
+  }
+  return { drawing, failedHand };
 }
 
 export function useStripPokerSeats(chatId: string, open: boolean) {
@@ -75,19 +122,12 @@ const MAX_TRIES = 20;
  * Has the server post each finished hand's outcome, reactions and picture, and shows them as they arrive. Returns true
  * while the characters are still reacting, so the next hand waits for them; the picture holds nothing up.
  */
-export type PictureState = "drawing" | "ready" | "failed" | "none";
-
-export function useHandFollowUp(
-  chatId: string,
-  view: PokerPublicView | null,
-  isStreaming: boolean,
-): { reacting: boolean; picture: PictureState | null } {
+export function useHandFollowUp(chatId: string, view: PokerPublicView | null, isStreaming: boolean): boolean {
   const qc = useQueryClient();
   const over = view !== null && view.status !== "active";
   const hand = over ? (view.lastOutcome?.handNumber ?? null) : null;
   const gameId = view?.config.gameId ?? "";
   const [busy, setBusy] = useState(false);
-  const [picture, setPicture] = useState<{ key: string; state: PictureState } | null>(null);
   const asked = useRef("");
 
   useEffect(() => {
@@ -129,9 +169,10 @@ export function useHandFollowUp(
       } finally {
         if (alive) setBusy(false);
       }
-      if (alive) setPicture({ key, state: "drawing" });
+      // Kept past this hand: the next one is often dealt before the picture comes.
+      setPicture(key, "drawing");
       const drawn = await api.get<{ picture: PictureState }>(`${base}/${gameId}/${hand}/picture`).catch(() => null);
-      if (alive) setPicture({ key, state: drawn?.picture ?? "failed" });
+      setPicture(key, drawn?.picture ?? "failed");
       void refresh();
     };
     // Let the bot loop's request start first when the last move of the hand queued dealer lines.
@@ -143,8 +184,7 @@ export function useHandFollowUp(
     };
   }, [chatId, gameId, hand, isStreaming, qc]);
 
-  const key = `${chatId}:${gameId}:${hand}`;
-  return { reacting: busy, picture: picture?.key === key ? picture.state : null };
+  return busy;
 }
 
 /** The prompt the next picture of this table would be sent with, and whether it is kept covered (not editable). */
@@ -160,11 +200,22 @@ export function useStripPokerPicturePrompt(chatId: string, open: boolean) {
 }
 
 /** Draws the table now: onto a finished hand's message when `hand` is given, else as a message of its own. */
-export function useDrawStripPokerPicture(chatId: string) {
+export function useDrawStripPokerPicture(chatId: string, gameId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { prompt?: string; hand?: number }) =>
-      api.post<{ picture: PictureState }>(`/strip-poker/${encodeURIComponent(chatId)}/picture`, body),
+    mutationFn: async (body: { prompt?: string; hand?: number }) => {
+      const key = `${chatId}:${gameId}:manual-${++manualDraws}`;
+      setPicture(key, "drawing");
+      try {
+        const answer = await api.post<{ picture: PictureState }>(`/strip-poker/${encodeURIComponent(chatId)}/picture`, body);
+        // A redraw that came through clears that hand's failure.
+        if (body.hand !== undefined && answer.picture === "ready") setPicture(`${chatId}:${gameId}:${body.hand}`, "ready");
+        return answer;
+      } finally {
+        pictures.delete(key);
+        setPicture(`${chatId}:${gameId}:done`, "none");
+      }
+    },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: chatKeys.messageCount(chatId) });
       return qc.invalidateQueries({ queryKey: chatKeys.messages(chatId) });

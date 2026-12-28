@@ -13,8 +13,8 @@ import {
   type ReactWho,
 } from "../../../../shared/src/features/turn-games/strip-poker/types";
 import {
-  postStripPokerMoment,
   useSaveStripPokerAge,
+  useStripPokerMoment,
   useStartStripPoker,
   useStripPokerSeats,
   type StartStripPokerBody,
@@ -197,6 +197,7 @@ function ClothingList({
 
 export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
   const start = useStartStripPoker(chatId);
+  const moment = useStripPokerMoment(chatId);
   const activeGame = useStripPokerGameStore((s) => (s.current?.chatId === chatId ? s.current : null));
   const { charIds, nameById } = useTurnGameSetup({ chatId, open, onClose }, activeGame);
   const { data, isError, refetch } = useStripPokerSeats(chatId, open);
@@ -254,7 +255,7 @@ export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
         mutate: (body: StartStripPokerBody, options: { onSuccess: () => void }) =>
           start.mutate(body, {
             onSuccess: () => {
-              void postStripPokerMoment(chatId, "start");
+              void moment("start");
               options.onSuccess();
             },
           }),

@@ -65,6 +65,8 @@ interface Runtime {
       inputs: Array<{ role: "assistant"; characterId: string | null; content: string; extra?: Json }>,
     ): Promise<Array<{ id: string }>>;
     updateChatMetadata(input: { chatId: string; metadata: Json; updatedAt: string }): Promise<void>;
+    /** Capability API 1.341: the Engine's queued patch. Keys merge; undefined removes one. */
+    patchChatMetadata?(chatId: string, patch: (current: Json) => Json | Promise<Json>): Promise<void>;
   };
   resources: {
     getCharacters(ids: string[]): Promise<CardRow[]>;
@@ -147,6 +149,8 @@ const record = (value: unknown): Json => {
   }
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
 };
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -291,7 +295,7 @@ export async function activate({ app, api }: ActivationContext) {
         name: players.get(seatId)?.name ?? "Player",
         minor: players.get(seatId)?.minor ?? false,
         // Drawn under the blanket: the card states no adult age (see provenAdult).
-        blanket: players.get(seatId)?.minor !== true && players.get(seatId)?.adult !== true,
+        blanket: !!players.get(seatId) && players.get(seatId)?.minor !== true && players.get(seatId)?.adult !== true,
         ...(await clothesOf(chatId, players.get(seatId)?.id ?? seatId).catch((error) => {
           runtime.logger.warn(error, "[strip-poker] could not read the outfit of %s", seatId);
           return { outfit: null as string | null, items: [] as string[] };
@@ -344,40 +348,49 @@ export async function activate({ app, api }: ActivationContext) {
    * their pictures don't compete with the table's. Which ones were taken off is kept in the chat, so a game that was
    * abandoned leaves them to be put back when the next one ends.
    */
-  async function pauseIllustrator(chatId: string) {
-    const chat = await runtime.persistence.getChat(chatId);
-    if (!chat) return;
-    const metadata = record(chat.metadata);
-    const active = Array.isArray(metadata.activeAgentIds) ? metadata.activeAgentIds.filter((id) => typeof id === "string") : [];
+  /** The change pausing makes to this metadata: only the two keys it owns, or null when there is nothing to pause. */
+  function pausedPatch(metadata: Json): Json | null {
+    const active = strings(metadata.activeAgentIds);
     const paused = active.filter((id) => /illustrator/i.test(id));
-    if (!paused.length) return;
-    const before = Array.isArray(metadata[PAUSED_KEY]) ? (metadata[PAUSED_KEY] as string[]) : [];
-    await runtime.persistence.updateChatMetadata({
-      chatId,
-      metadata: {
-        ...metadata,
-        activeAgentIds: active.filter((id) => !paused.includes(id)),
-        [PAUSED_KEY]: [...new Set([...before, ...paused])],
-      },
-      updatedAt: new Date().toISOString(),
-    });
+    if (!paused.length) return null;
+    return {
+      activeAgentIds: active.filter((id) => !paused.includes(id)),
+      [PAUSED_KEY]: [...new Set([...strings(metadata[PAUSED_KEY]), ...paused])],
+    };
   }
 
-  /** Puts back the agents a game took off, where they were in the list as far as it can. */
-  async function resumeIllustrator(chatId: string) {
-    const chat = await runtime.persistence.getChat(chatId);
+  /** The change resuming makes: the paused agents back in the list, and the record of them gone. */
+  function resumedPatch(metadata: Json): Json | null {
+    if (!(PAUSED_KEY in metadata)) return null;
+    const active = strings(metadata.activeAgentIds);
+    const paused = strings(metadata[PAUSED_KEY]);
+    return { activeAgentIds: [...active, ...paused.filter((id) => !active.includes(id))], [PAUSED_KEY]: undefined };
+  }
+
+  /**
+   * Applies one of the patches above. Through the Engine's queued patch where it has one, so no other write to the chat
+   * is lost; else read, change and write the whole metadata back.
+   */
+  async function changeAgents(chatId: string, change: (metadata: Json) => Json | null) {
+    const { persistence } = runtime;
+    if (persistence.patchChatMetadata) {
+      await persistence.patchChatMetadata(chatId, (current) => change(record(current)) ?? {});
+      return;
+    }
+    const chat = await persistence.getChat(chatId);
     if (!chat) return;
     const metadata = record(chat.metadata);
-    const paused = Array.isArray(metadata[PAUSED_KEY]) ? (metadata[PAUSED_KEY] as unknown[]).filter((id) => typeof id === "string") : [];
-    if (!paused.length && !(PAUSED_KEY in metadata)) return;
-    const active = Array.isArray(metadata.activeAgentIds) ? metadata.activeAgentIds.filter((id) => typeof id === "string") : [];
-    const { [PAUSED_KEY]: _done, ...rest } = metadata;
-    await runtime.persistence.updateChatMetadata({
-      chatId,
-      metadata: { ...rest, activeAgentIds: [...active, ...paused.filter((id) => !active.includes(id))] },
-      updatedAt: new Date().toISOString(),
-    });
+    const patch = change(metadata);
+    if (!patch) return;
+    const next: Json = { ...metadata, ...patch };
+    for (const [key, value] of Object.entries(patch)) if (value === undefined) delete next[key];
+    await persistence.updateChatMetadata({ chatId, metadata: next, updatedAt: new Date().toISOString() });
   }
+
+  const pauseIllustrator = (chatId: string) => changeAgents(chatId, pausedPatch);
+
+  /** Puts back the agents a game took off. */
+  const resumeIllustrator = (chatId: string) => changeAgents(chatId, resumedPatch);
 
   /** The chats a picture is being drawn for, with how many are under way. */
   const drawing = new Map<string, number>();
@@ -476,7 +489,8 @@ export async function activate({ app, api }: ActivationContext) {
           },
         ],
       });
-      lastPicture.set(`${chatId}:${gameId}`, { url, uncovered: scene.uncovered });
+      // An edited picture is for itself: the next one still starts from the table as the game drew it.
+      if (prompt === scene.prompt) lastPicture.set(`${chatId}:${gameId}`, { url, uncovered: scene.uncovered });
       return "ready" as const;
     } finally {
       const left = (drawing.get(chatId) ?? 1) - 1;
@@ -504,9 +518,11 @@ export async function activate({ app, api }: ActivationContext) {
   }
 
   /** Whether a hand's own picture is drawn without being asked for. */
-  const drawsHand = (view: PokerPublicView, outcome: StripHandOutcome) =>
-    view.config.drawWhen === "every_hand" ||
-    (view.config.drawWhen === "clothes_off" && outcome.lost.some((loss) => loss.items.length > 0));
+  const drawsHand = (view: PokerPublicView, outcome: StripHandOutcome) => {
+    // A game dealt before 1.2.0 has no setting: it drew every hand.
+    const when = view.config.drawWhen ?? "every_hand";
+    return when === "every_hand" || (when === "clothes_off" && outcome.lost.some((loss) => loss.items.length > 0));
+  };
 
   async function postReactions(chatId: string, view: PokerPublicView, outcome: StripHandOutcome, chat: ChatRecord) {
     const players = await playersIn(chat);
@@ -724,13 +740,15 @@ export async function activate({ app, api }: ActivationContext) {
               const { prompt, hand } = record(body);
               const outcome = hand !== undefined && view.lastOutcome?.handNumber === Number(hand) ? view.lastOutcome : null;
               if (hand !== undefined && !outcome) return reply(404, { error: "That hand is not the last one played." });
-              const table = outcome ? outcome.table : tableOf(view);
+              // Between hands the picture is of the hand just played, as the prompt route shows it.
+              const shown = outcome ?? (view.status !== "active" ? view.lastOutcome : null);
+              const table = shown ? shown.table : tableOf(view);
               const players = await playersIn(chat);
               if (table.some((seat) => players.get(seat.seatId)?.minor)) {
                 return reply(403, { error: "A player's card gives an age under 18." });
               }
               if (typeof prompt === "string" && prompt.trim()) {
-                const scene = await tableScene(chat, table, outcome?.winnerSeatIds ?? []);
+                const scene = await tableScene(chat, table, shown?.winnerSeatIds ?? []);
                 if (!scene.uncovered) {
                   return reply(403, { error: "Every card at the table needs a stated age of 18 or over before the prompt can be edited." });
                 }
@@ -740,8 +758,13 @@ export async function activate({ app, api }: ActivationContext) {
               const messageId = outcome
                 ? async () => {
                     const posted = followUps.get(`${chatId}:${key}`)?.posted;
-                    if (posted) return posted;
+                    if (posted && !outcome.gameOver) return posted;
                     const messages = await runtime.persistence.listMessages(chatId);
+                    // The game's last picture lives on its recap.
+                    const recap = outcome.gameOver
+                      ? messages.find((message) => record(message.extra).stripPokerRecap === gameId)
+                      : undefined;
+                    if (recap) return recap.id;
                     const found = messages.find((message) => record(message.extra).stripPokerHand === key);
                     if (!found) throw new Error("The hand's outcome message is gone.");
                     return found.id;
@@ -764,7 +787,7 @@ export async function activate({ app, api }: ActivationContext) {
                   gameId,
                   outcome?.handNumber ?? view.handNumber ?? 0,
                   table,
-                  outcome?.winnerSeatIds ?? [],
+                  shown?.winnerSeatIds ?? [],
                   messageId,
                   typeof prompt === "string" ? prompt : undefined,
                 );

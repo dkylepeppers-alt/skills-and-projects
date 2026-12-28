@@ -9,12 +9,16 @@ import { callDown, deal, packageFolder, table } from "./helpers.mjs";
 const { activate, selfCheck } = await import(pathToFileURL(join(packageFolder, "server.mjs")).href);
 const PNG = "iVBORw0KGgo=";
 
-async function host({ outfits = {}, cards = {}, connections, agents = [], metadata = {}, reactions, paint, generating = false } = {}) {
-  const chat = { characterIds: ["b", "c"], personaId: "a", connectionId: "chat-model", metadata };
-  const calls = { requests: [], model: [], warnings: [], metadata: [] };
+async function host({ outfits = {}, cards = {}, connections, agents = [], metadata = {}, reactions, paint, generating = false, queue = false, persona = "a" } = {}) {
+  const chat = { characterIds: ["b", "c"], personaId: persona, connectionId: "chat-model", metadata };
+  const calls = { requests: [], model: [], warnings: [], metadata: [], patches: [] };
   const messages = [{ id: "m0", role: "user", characterId: null, content: "Deal me in.", extra: "{}" }];
   const game = { view: null, state: null };
-  const images = { save: (chatId) => `${chatId}/table.png`, addToChatGallery: async () => ({ id: "g1" }) };
+  let saved = 0;
+  const images = {
+    save: (chatId) => (++saved === 1 ? `${chatId}/table.png` : `${chatId}/table-${saved}.png`),
+    addToChatGallery: async () => ({ id: "g1" }),
+  };
   const card = (id) => ({
     id,
     data: JSON.stringify({ name: id.toUpperCase(), description: `${id} is a sailor.`, extensions: { appearance: `${id} has red hair` }, ...cards[id] }),
@@ -63,6 +67,19 @@ async function host({ outfits = {}, cards = {}, connections, agents = [], metada
             calls.metadata.push(input.metadata);
             chat.metadata = input.metadata;
           },
+          // The Engine's queued patch: keys merge, undefined removes one.
+          ...(queue
+            ? {
+                async patchChatMetadata(chatId, patch) {
+                  assert.equal(chatId, "chat");
+                  const change = typeof patch === "function" ? await patch({ ...chat.metadata }) : patch;
+                  calls.patches.push(change);
+                  const next = { ...chat.metadata, ...change };
+                  for (const [key, value] of Object.entries(change)) if (value === undefined) delete next[key];
+                  chat.metadata = next;
+                },
+              }
+            : {}),
           listMessages: async () => [...messages],
           async appendMessages(_chatId, inputs) {
             const added = inputs.map((input, i) => ({ id: `m${messages.length + i}`, ...input, extra: JSON.stringify(input.extra ?? {}) }));
@@ -114,7 +131,7 @@ async function host({ outfits = {}, cards = {}, connections, agents = [], metada
     game.state = deal(engine, table("a", "b", "c"), { gameId: "game1", ...config }, cardsRank);
     game.view = engine.publicView(game.state, "a");
   };
-  return { calls, messages, command, routes, request, finishHand, nextHand, midHand, chat, images };
+  return { calls, messages, command, routes, request, finishHand, nextHand, midHand, chat, images, game };
 }
 
 const NO_CHIPS = {
@@ -177,6 +194,10 @@ describe("starting clothes", () => {
   test("seats without a stated adult age are marked for the blanket", async () => {
     const { seats } = await (await host({ cards: { b: { age: 30 } } })).request("GET", "/chat/seats");
     assert.deepEqual(Object.fromEntries(seats.map((seat) => [seat.seatId, seat.blanket])), { a: true, b: false, c: true });
+  });
+  test("a seat with no card gets no age box", async () => {
+    const { seats } = await (await host({ persona: null })).request("GET", "/chat/seats");
+    assert.equal(seats.find((seat) => seat.human).blanket, false);
   });
   test("saving an age writes the card's age field; under 18 is refused", async () => {
     const engine = await host();
@@ -460,6 +481,46 @@ describe("after a hand", () => {
     assert.match(answer.prompt, /- a, an adult.*blanket/);
     assert.doesNotMatch(answer.prompt, /has just won/);
   });
+  test("between hands, the prompt shown is the one drawn", async () => {
+    const engine = await host();
+    engine.finishHand(NO_CHIPS, "b>a>c");
+    await posted(engine);
+    const { prompt } = await engine.request("GET", "/chat/picture/prompt");
+    await engine.request("POST", "/chat/picture", {});
+    assert.equal(generations(engine).at(-1).payload.promptOverrides[0].prompt, prompt);
+  });
+  test("an edited picture is not where the next hand's picture starts", async () => {
+    const engine = await host({ cards: { a: { age: 30 }, b: { age: 41 }, c: { age: 25 } } });
+    engine.finishHand(NO_CHIPS, "b>a>c");
+    await posted(engine);
+    assert.deepEqual(await engine.request("POST", "/chat/picture", { prompt: "a moonlit porch" }), { picture: "ready" });
+    engine.nextHand();
+    await engine.request("POST", "/chat/hands/2");
+    await engine.request("GET", "/chat/hands/game1/2/picture");
+    const first = `data:image/png;base64,${Buffer.from("/api/gallery/file/chat/table.png").toString("base64")}`;
+    assert.equal(generations(engine).at(-1).payload.referenceImages[0], first);
+  });
+  test("a game begun before the draw setting existed still draws every hand", async () => {
+    const engine = await host();
+    engine.finishHand(NO_CHIPS, "b>a>c");
+    delete engine.game.view.config.drawWhen;
+    assert.deepEqual(await posted(engine), { picture: "ready" });
+  });
+  test("a redraw of the last hand goes on the recap", async () => {
+    let fail = true;
+    const engine = await host({
+      paint: () => {
+        if (fail) throw new Error("down");
+        return { image: `data:image/png;base64,${PNG}`, provider: "p", model: "m" };
+      },
+    });
+    engine.finishHand({ chipMode: "none", clothing: { a: ["hat"], b: ["hat", "coat"], c: ["hat"] } }, "b>a>c");
+    assert.deepEqual(await posted(engine), { picture: "failed" });
+    fail = false;
+    assert.deepEqual(await engine.request("POST", "/chat/picture", { hand: 1 }), { picture: "ready" });
+    const recap = engine.messages.find((message) => message.content.startsWith("**Strip Poker — game over**"));
+    assert.equal(engine.calls.requests.find((c) => c.method === "PATCH").url, `/api/chats/chat/messages/${recap.id}/extra`);
+  });
   test("a large picture is kept, not lost while it is read", async () => {
     const big = "A".repeat(12 * 1024 * 1024);
     const saved = [];
@@ -520,5 +581,13 @@ describe("the Illustrator", () => {
     engine.finishHand({ chipMode: "none", clothing: { a: ["hat"], b: ["hat", "coat"], c: ["hat"] } }, "b>a>c");
     await posted(engine);
     assert.deepEqual(engine.chat.metadata.activeAgentIds, ["tracker", "illustrator", "custom-gallery-illustrator-1"]);
+  });
+  test("with the Engine's metadata queue, only the agent keys are patched", async () => {
+    const engine = await host({ metadata: { ...ON, summaryEntries: ["kept"] }, queue: true });
+    await engine.request("POST", "/chat/game/start");
+    await engine.request("POST", "/chat/game/end");
+    assert.deepEqual(engine.calls.metadata, []);
+    assert.ok(engine.calls.patches.every((patch) => Object.keys(patch).every((key) => ["activeAgentIds", "stripPokerPausedAgents"].includes(key))));
+    assert.deepEqual(engine.chat.metadata, { ...ON, summaryEntries: ["kept"] });
   });
 });

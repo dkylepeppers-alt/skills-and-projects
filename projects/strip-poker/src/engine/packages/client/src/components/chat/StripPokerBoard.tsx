@@ -10,11 +10,12 @@ import type { PokerMove, PokerStreet } from "../../../../shared/src/features/tur
 import { useChatStore } from "../../stores/chat.store";
 import { useStripPokerGameStore } from "../../stores/strip-poker-game.store";
 import {
-  postStripPokerMoment,
   useDrawStripPokerPicture,
   useHandFollowUp,
   useResignStripPoker,
+  useStripPokerMoment,
   useStripPokerPicturePrompt,
+  useTablePictures,
   useStripPokerMove,
   useStripPokerState,
 } from "../../hooks/use-strip-poker";
@@ -204,9 +205,19 @@ function Clothing({ wearing, inPot, lost }: { wearing: string[]; inPot: string[]
  * The picture's prompt, as the server would send it. Editable only when every card at the table states an adult age;
  * a covered table shows it as it is. `hand` hangs the picture on that hand's outcome message (a redraw).
  */
-function IllustratePanel({ chatId, hand, onClose }: { chatId: string; hand: number | null; onClose: () => void }) {
+function IllustratePanel({
+  chatId,
+  gameId,
+  hand,
+  onClose,
+}: {
+  chatId: string;
+  gameId: string;
+  hand: number | null;
+  onClose: () => void;
+}) {
   const prompt = useStripPokerPicturePrompt(chatId, true);
-  const draw = useDrawStripPokerPicture(chatId);
+  const draw = useDrawStripPokerPicture(chatId, gameId);
   const [text, setText] = useState<string | null>(null);
   const guarded = prompt.data?.guarded ?? true;
   const shown = text ?? prompt.data?.prompt ?? "";
@@ -271,7 +282,9 @@ export function StripPokerBoard({ chatId }: Props) {
 
   const view = active ? current : null;
   // The hand's outcome and reactions go into the chat before the next hand is dealt.
-  const { reacting, picture } = useHandFollowUp(chatId, view, isStreaming);
+  const reacting = useHandFollowUp(chatId, view, isStreaming);
+  const { drawing, failedHand } = useTablePictures(chatId, view?.config.gameId ?? "");
+  const moment = useStripPokerMoment(chatId);
   // The Illustrate panel: null when shut, else the hand to redraw onto (or null inside for the table as it is).
   const [illustrate, setIllustrate] = useState<{ hand: number | null } | null>(null);
   const disabled = isStreaming || move.isPending || resign.isPending;
@@ -327,10 +340,8 @@ export function StripPokerBoard({ chatId }: Props) {
   const nameOf = (seatId: string) => view.seats.find((s) => s.seatId === seatId)?.displayName ?? seatId;
   /** An amount as this table counts it: chips, or articles of clothing without chips. */
   const amount = (n: number) => (noChips ? `${n} ${n === 1 ? "article" : "articles"}` : `${n}`);
-  const endGame = () => {
-    resign.mutate();
-    void postStripPokerMoment(chatId, "end");
-  };
+  // The Illustrator comes back once the game has really ended.
+  const endGame = () => resign.mutate(undefined, { onSuccess: () => void moment("end") });
 
   return (
     <div className="mx-2 mb-1 rounded-xl border border-[var(--border)] bg-[var(--card)] p-2 shadow-sm">
@@ -346,7 +357,20 @@ export function StripPokerBoard({ chatId }: Props) {
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
-          {picture === "drawing" && <span className="animate-pulse">drawing…</span>}
+          {drawing && <span className="animate-pulse">drawing…</span>}
+          {!drawing && failedHand !== null && (
+            <button
+              type="button"
+              onClick={() => {
+                setCollapsed(false);
+                setIllustrate({ hand: failedHand });
+              }}
+              className="rounded px-1.5 py-0.5 text-amber-600 hover:bg-[var(--muted)]"
+              title={`The picture for hand ${failedHand} didn't come through`}
+            >
+              Redraw
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -391,7 +415,15 @@ export function StripPokerBoard({ chatId }: Props) {
       {/* Everything below the header scrolls inside a capped height, so the chat above stays in view. */}
       {!collapsed && (
       <div className="max-h-[42dvh] overflow-y-auto overscroll-contain">
-      {illustrate && <IllustratePanel key={illustrate.hand ?? "table"} chatId={chatId} hand={illustrate.hand} onClose={() => setIllustrate(null)} />}
+      {illustrate && (
+        <IllustratePanel
+          key={illustrate.hand ?? "table"}
+          chatId={chatId}
+          gameId={view.config.gameId}
+          hand={illustrate.hand}
+          onClose={() => setIllustrate(null)}
+        />
+      )}
       {/* Finished banner + final stacks */}
       {view.status === "finished" && (
         <>
@@ -524,6 +556,8 @@ export function StripPokerBoard({ chatId }: Props) {
               >
                 Min
               </button>
+              {!noChips && (
+                <>
               <button
                 type="button"
                 onClick={() => setBetInput(String(clampBet(potHalf)))}
@@ -538,6 +572,8 @@ export function StripPokerBoard({ chatId }: Props) {
               >
                 Pot
               </button>
+                </>
+              )}
               {yourActions && yourActions.chipsTo >= minFloor && yourActions.chipsTo < maxTo && (
                 <button
                   type="button"
@@ -616,7 +652,7 @@ export function StripPokerBoard({ chatId }: Props) {
               </div>
             ))}
           </div>
-          {picture === "failed" && outcome && (
+          {failedHand !== null && outcome && failedHand === outcome.handNumber && (
             <div className="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">
               The picture for this hand didn't come through.
               <ActionButton onClick={() => setIllustrate({ hand: outcome.handNumber })}>Redraw</ActionButton>

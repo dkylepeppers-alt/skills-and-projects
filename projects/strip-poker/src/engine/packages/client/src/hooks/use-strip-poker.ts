@@ -1,7 +1,7 @@
 // Hook: Turn-Game (Strip Poker) API, made by the shared turn-game hooks (turn-game-hooks.ts) as Poker's is, plus the
 // package's own routes: the players' starting clothes, and what follows each hand.
 import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PokerConfig, PokerMove, PokerPublicView } from "../../../shared/src/features/turn-games/strip-poker/types";
 import { api } from "../lib/api-client";
 import { useStripPokerGameStore } from "../stores/strip-poker-game.store";
@@ -34,9 +34,26 @@ export interface StripPokerSeat {
   name: string;
   /** The card gives an age under 18: this one can't sit down. */
   minor: boolean;
+  /** The card states no adult age, so pictures keep this player under the blanket. */
+  blanket: boolean;
   /** The active Wardrobe outfit's name, or null without one. */
   outfit: string | null;
   items: string[];
+}
+
+/** Saves an age into a seat's card, then reads the seats again. */
+export function useSaveStripPokerAge(chatId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ seatId, age }: { seatId: string; age: number }) =>
+      api.post(`/strip-poker/${encodeURIComponent(chatId)}/seats/${encodeURIComponent(seatId)}/age`, { age }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["strip-poker", "seats", chatId] }),
+  });
+}
+
+/** Tells the server a game started or ended here, so the Illustrator is paused for it and put back after. */
+export function postStripPokerMoment(chatId: string, moment: "start" | "end") {
+  return api.post(`/strip-poker/${encodeURIComponent(chatId)}/game/${moment}`).catch(() => null);
 }
 
 export function useStripPokerSeats(chatId: string, open: boolean) {

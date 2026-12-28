@@ -9,8 +9,16 @@ import {
   MAX_CLOTHING_ITEM_CHARS,
   MAX_CLOTHING_ITEMS,
   type ChipMode,
+  type DrawWhen,
+  type ReactWho,
 } from "../../../../shared/src/features/turn-games/strip-poker/types";
-import { useStartStripPoker, useStripPokerSeats, type StripPokerSeat } from "../../hooks/use-strip-poker";
+import {
+  postStripPokerMoment,
+  useSaveStripPokerAge,
+  useStartStripPoker,
+  useStripPokerSeats,
+  type StripPokerSeat,
+} from "../../hooks/use-strip-poker";
 import { useStripPokerGameStore } from "../../stores/strip-poker-game.store";
 import { PlayerChecklist, TurnGameSetup, useTurnGameSetup, type TurnGameSetupProps } from "./TurnGameSetup";
 
@@ -19,8 +27,20 @@ const MAX_BOTS = 7;
 const MODES: Array<{ mode: ChipMode; label: string; hint: string }> = [
   { mode: "normal", label: "Normal", hint: "Poker's stack. Clothing covers bets once chips run short." },
   { mode: "short", label: "Short stack", hint: "Fewer chips, so clothing comes into play sooner." },
-  { mode: "none", label: "No chips", hint: "Everyone antes an item each hand. Whoever doesn't win loses it." },
+  { mode: "none", label: "No chips", hint: "Everyone antes an item each hand, and bets are counted in items. Whoever doesn't win loses what they put in." },
 ];
+const DRAWS: Array<{ value: DrawWhen; label: string }> = [
+  { value: "every_hand", label: "Every hand" },
+  { value: "clothes_off", label: "When clothes come off" },
+  { value: "game_end", label: "At the end of the game" },
+  { value: "manual", label: "Only when I ask" },
+];
+const REACTS: Array<{ value: ReactWho; label: string }> = [
+  { value: "everyone", label: "Everyone at the table" },
+  { value: "winners_losers", label: "Winner and loser only" },
+];
+const SELECT =
+  "w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]";
 const FIELD =
   "mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-sm text-[var(--foreground)]";
 
@@ -63,11 +83,46 @@ function NumberField({
   );
 }
 
+/** Marks a player the pictures keep under the blanket, with a box to save their card's age. */
+function BlanketAge({ chatId, seat }: { chatId: string; seat: StripPokerSeat }) {
+  const save = useSaveStripPokerAge(chatId);
+  const [age, setAge] = useState("");
+  const value = Math.floor(Number(age));
+  const valid = Number.isInteger(value) && value >= 18 && value <= 120;
+  return (
+    <div className="mb-1 flex flex-wrap items-center gap-1 text-xs text-[var(--muted-foreground)]">
+      <span className="rounded bg-[var(--muted)] px-1.5 py-0.5 font-medium text-[var(--foreground)]">Blanket</span>
+      <span>No age on the card, so pictures keep them covered.</span>
+      <input
+        type="number"
+        min={18}
+        max={120}
+        placeholder="Age"
+        value={age}
+        onChange={(e) => setAge(e.target.value)}
+        aria-label={`${seat.name}'s age`}
+        className="w-16 rounded border border-[var(--border)] bg-[var(--background)] px-1 py-0.5 text-[var(--foreground)]"
+      />
+      <button
+        type="button"
+        disabled={!valid || save.isPending}
+        onClick={() => save.mutate({ seatId: seat.seatId, age: value })}
+        className="rounded border border-[var(--border)] px-2 py-0.5 text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-50"
+      >
+        {save.isPending ? "Saving…" : "Save to card"}
+      </button>
+      {save.isError && <span className="text-[var(--destructive)]">Could not save.</span>}
+    </div>
+  );
+}
+
 function ClothingList({
+  chatId,
   seat,
   items,
   onChange,
 }: {
+  chatId: string;
   seat: StripPokerSeat;
   items: string[];
   onChange: (items: string[]) => void;
@@ -91,6 +146,7 @@ function ClothingList({
           {seat.outfit ?? "No active outfit"}
         </span>
       </div>
+      {seat.blanket && <BlanketAge chatId={chatId} seat={seat} />}
       <ol className="space-y-1">
         {items.map((item, i) => (
           <li key={i} className="flex items-center gap-1">
@@ -152,6 +208,8 @@ export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
   const [selected, setSelected] = useState<Set<string> | null>(null);
   const [dealerCharacterId, setDealerCharacterId] = useState<string | null>(null);
   const [chipMode, setChipMode] = useState<ChipMode>("normal");
+  const [drawWhen, setDrawWhen] = useState<DrawWhen>(DEFAULT_POKER_CONFIG.drawWhen);
+  const [reactWho, setReactWho] = useState<ReactWho>(DEFAULT_POKER_CONFIG.reactWho);
   const [startingStack, setStartingStack] = useState(DEFAULT_POKER_CONFIG.startingStack);
   const [shortStackBigBlinds, setShortStackBigBlinds] = useState(DEFAULT_POKER_CONFIG.shortStackBigBlinds);
   const [smallBlind, setSmallBlind] = useState(DEFAULT_POKER_CONFIG.smallBlind);
@@ -190,7 +248,16 @@ export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
       onClose={onClose}
       title="Start Strip Poker"
       icon={Spade}
-      start={start}
+      start={{
+        isPending: start.isPending,
+        mutate: (body, options) =>
+          start.mutate(body, {
+            onSuccess: () => {
+              void postStripPokerMoment(chatId, "start");
+              options.onSuccess();
+            },
+          }),
+      }}
       body={
         data && bots.length >= 1 && !problem
           ? {
@@ -204,6 +271,8 @@ export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
                 blindIncreaseEveryHands,
                 handLimit,
                 dealerCharacterId,
+                drawWhen,
+                reactWho,
                 clothing: Object.fromEntries(playing.map((seat) => [seat.seatId, itemsOf(seat)])),
                 // The cards' own names: the Engine says "You" for a persona taken from the character library.
                 seatNames: Object.fromEntries(playing.map((seat) => [seat.seatId, seat.name])),
@@ -322,12 +391,38 @@ export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
           {playing.map((seat) => (
             <ClothingList
               key={seat.seatId}
+              chatId={chatId}
               seat={seat}
               items={itemsOf(seat)}
               onChange={(items) => setEdited((current) => ({ ...current, [seat.seatId]: items }))}
             />
           ))}
         </div>
+      </section>
+
+      {/* Pictures and reactions */}
+      <section className="grid grid-cols-2 gap-3">
+        <label className="text-sm text-[var(--foreground)]">
+          Pictures
+          <select value={drawWhen} onChange={(e) => setDrawWhen(e.target.value as DrawWhen)} className={`mt-1 ${SELECT}`}>
+            {DRAWS.map(({ value, label }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <span className="mt-0.5 block text-xs text-[var(--muted-foreground)]">The board's Illustrate button works any time.</span>
+        </label>
+        <label className="text-sm text-[var(--foreground)]">
+          Reactions
+          <select value={reactWho} onChange={(e) => setReactWho(e.target.value as ReactWho)} className={`mt-1 ${SELECT}`}>
+            {REACTS.map(({ value, label }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
       </section>
 
       {/* Dealer */}

@@ -26,7 +26,7 @@ async function host({ outfits = {}, cards = {}, connections, agents = [], metada
     if (url === "/api/agents") return agents;
     if (url === "/api/app-settings/ui") return null;
     if (url === "/api/characters/avatar-generation") return paint ? paint(payload) : { image: `data:image/png;base64,${PNG}`, provider: "p", model: "m" };
-    if (method === "PATCH") return {};
+    if (method === "PATCH") return { id: url.split("/").pop() };
     throw new Error(`Unexpected ${method} ${url}`);
   };
   let engine, command, routes;
@@ -173,6 +173,22 @@ describe("starting clothes", () => {
     const start = await command.startConfig({ chatId: "chat", botCharacterIds: ["b", "c"], humanSeatId: "a" });
     assert.deepEqual(start.botCharacterIds, ["b"]);
     assert.deepEqual(start.config.clothing.b, ["black heels", "red dress"]);
+  });
+  test("seats without a stated adult age are marked for the blanket", async () => {
+    const { seats } = await (await host({ cards: { b: { age: 30 } } })).request("GET", "/chat/seats");
+    assert.deepEqual(Object.fromEntries(seats.map((seat) => [seat.seatId, seat.blanket])), { a: true, b: false, c: true });
+  });
+  test("saving an age writes the card's age field; under 18 is refused", async () => {
+    const engine = await host();
+    assert.deepEqual(await engine.request("POST", "/chat/seats/c/age", { age: 30 }), { ok: true });
+    const patch = engine.calls.requests.find((call) => call.method === "PATCH");
+    assert.equal(patch.url, "/api/characters/c");
+    assert.equal(patch.payload.data.extensions.age, 30);
+    assert.equal(patch.payload.data.extensions.appearance, "c has red hair");
+    const before = engine.calls.requests.length;
+    for (const age of [16, "x", 400]) assert.equal((await engine.request("POST", "/chat/seats/c/age", { age })).status, 400);
+    assert.equal((await engine.request("POST", "/chat/seats/zz/age", { age: 30 })).status, 404);
+    assert.equal(engine.calls.requests.length, before);
   });
   test("a character's start names every seat, the persona by its card's name", async () => {
     const { command } = await host();

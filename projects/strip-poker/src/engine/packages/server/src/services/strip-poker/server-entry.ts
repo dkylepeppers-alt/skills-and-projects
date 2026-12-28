@@ -290,6 +290,8 @@ export async function activate({ app, api }: ActivationContext) {
         // The card's own name: the Engine says "You" for a persona taken from the character library.
         name: players.get(seatId)?.name ?? "Player",
         minor: players.get(seatId)?.minor ?? false,
+        // Drawn under the blanket: the card states no adult age (see provenAdult).
+        blanket: players.get(seatId)?.adult !== true,
         ...(await clothesOf(chatId, players.get(seatId)?.id ?? seatId).catch((error) => {
           runtime.logger.warn(error, "[strip-poker] could not read the outfit of %s", seatId);
           return { outfit: null as string | null, items: [] as string[] };
@@ -644,6 +646,32 @@ export async function activate({ app, api }: ActivationContext) {
               }
               await follow.posted;
               return { posted: true };
+            },
+          },
+          {
+            // Writes an age into the card's own age field, from the setup screen's blanket marker.
+            method: "POST",
+            path: "/:chatId/seats/:seatId/age",
+            async handler(_request, { params, body }) {
+              const chat = await runtime.persistence.getChat(params.chatId ?? "");
+              if (!chat) return reply(404, { error: "Chat not found." });
+              const age = record(body).age;
+              if (typeof age !== "number" || !Number.isInteger(age) || age < ADULT_AGE || age > 120) {
+                return reply(400, { error: "An age is a whole number from 18 to 120." });
+              }
+              const player = (await playersIn(chat)).get(params.seatId ?? "");
+              if (!player) return reply(404, { error: "Nobody sits there." });
+              // Personas and characters are both cards, saved through the one card route.
+              const [row] = [
+                ...(await runtime.resources.getCharacters([player.id]).catch(() => [])),
+                ...(await runtime.resources.listPersonas([player.id]).catch(() => [])),
+              ];
+              if (!row) return reply(404, { error: "The card is gone." });
+              const extensions = record(record(row.data).extensions);
+              await engineCall("PATCH", `/api/characters/${encodeURIComponent(player.id)}`, {
+                data: { extensions: { ...extensions, age } },
+              });
+              return { ok: true };
             },
           },
           {

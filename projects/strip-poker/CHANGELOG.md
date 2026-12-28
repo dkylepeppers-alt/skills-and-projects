@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0 — 2026-12-28
+
+- The board's picture button shows the prompt and draws the table at any time; a failed hand picture offers Redraw. The
+  prompt is editable when every card at the table states an age of 18 or over.
+- Setup chooses when pictures are drawn (every hand, when clothes come off, at the end, only when asked) and who reacts
+  (everyone, or the winner and whoever lost clothing).
+- Each picture starts from the game's previous one, and a failed one is tried once more.
+- The chat's Illustrator (and other illustrating agents) are paused during a game and put back after it.
+- Setup marks players drawn under the blanket and can save an age to their card (not to a card that gives one under 18).
+- Without chips, bets and raises are counted in articles of clothing.
+- The persona plays under its card's name, not "You".
+- Reactions name exactly what came off; the last hand is followed by a recap and the game's final picture.
+- Built against Engine staging `7768808083`.
+
 ## 1.1.1 — 2026-12-27
 
 - Fixed: a hand's picture was sometimes generated and then lost ("Maximum call stack size exceeded"), because the

@@ -28,7 +28,7 @@ Start the Engine, open a Conversation chat and type `/strippoker`, or write "let
 
 - The script checks every file against the manifest first, and stops if one differs or if the Engine is running. If your
   Engine isn't on port 7860, add `--port <port>`.
-- It copies the package to `capability-packages/versions/strip-poker/1.1.1/` and lists it in
+- It copies the package to `capability-packages/versions/strip-poker/1.2.0/` and lists it in
   `capability-packages/installed.json`. The old list is kept as `installed.json.before-strip-poker-<time>`.
 - Strip Poker goes first in that list. The Engine opens the first game whose name is in a message, and "strip poker" also
   contains "poker".
@@ -52,20 +52,33 @@ are never written to.
 - A bet nobody called comes back, items included.
 - You're out when you have no chips and no clothing.
 
-**No chips.** Everyone antes one item per hand. The winner, or each tied winner, keeps theirs; everyone else loses it, folded
-or not. There is nothing to bet, so you check or fold.
+**No chips.** Everyone antes one item per hand, and bets are counted in items: a bet of 2 puts up your next 2 items. The
+winner, or each tied winner, keeps theirs. Everyone else loses what they put in that someone matched, folded or not; an
+over-bet nobody could match comes back.
 
 **End.** The game ends when one player has anything left, or at the hand limit. At the limit, the most chips plus clothing
 value wins.
 
-**After each hand** the outcome is posted in the chat, the characters react knowing what everyone still wears, and a picture
-of the table is attached to the outcome message. The picture uses the connection of the chat's Illustrator agent, or else
-the default image connection, with up to four players' avatars as references, the persona's included. If it fails, the reason goes in the Engine's
-log and the game carries on. When every player's card, the
-persona's included, states an age of 18 or over (its age field, or an "Age: N" line in its description or personality),
-the picture shows exactly what each still wears. Otherwise it keeps 1.0.0's covered picture.
+**Names.** Every player, the persona included, plays under their card's name.
 
-A character whose card gives an age under 18 can't be seated.
+**After each hand** the outcome is posted in the chat and the characters react to exactly what came off. Setup's
+*Reactions* choose everyone or only the winner and whoever lost clothing. The last hand is followed by a recap of who
+won and what everyone ends up in.
+
+**Pictures.** Setup's *Pictures* draw every hand, only when clothes come off, at the end of the game, or only when you
+ask. The board's picture button opens the prompt and draws the table at any time; a hand whose picture failed offers
+*Redraw* (one failed try is always retried first). Each picture starts from the game's last one, then up to four in all
+of the players' avatars, the persona's included, so the table stays the same from hand to hand. The picture uses the
+connection of the chat's Illustrator agent, or else the default image connection.
+
+While a game runs, the chat's illustrating agents (the Illustrator, and any agent whose id says illustrator) are paused
+so their pictures don't compete with the table's. They are put back when the game ends, or after an abandoned game, when
+the next one ends.
+
+**Ages.** When every player's card, the persona's included, states an age of 18 or over (its age field, or an "Age: N"
+line in its description or personality), the picture shows exactly what each still wears, and the prompt can be edited.
+Otherwise the picture keeps 1.0.0's covered look and the prompt is shown as it is. The setup screen marks those players
+*Blanket*, with a box that saves an age to the card. A character whose card gives an age under 18 can't be seated.
 
 ## Rebuild against a newer Engine
 

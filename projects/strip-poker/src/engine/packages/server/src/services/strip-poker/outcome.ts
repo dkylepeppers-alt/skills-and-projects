@@ -21,7 +21,7 @@ export interface StyleProfile {
 const list = (items: readonly string[]) =>
   items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 
-const nameIn = (outcome: StripHandOutcome, seatId: string) =>
+const nameIn = (outcome: Pick<StripHandOutcome, "table">, seatId: string) =>
   outcome.table.find((seat) => seat.seatId === seatId)?.name ?? seatId;
 
 function wearingLine(seat: StripHandOutcome["table"][number], withChips: boolean): string {
@@ -109,7 +109,7 @@ const words = (value: unknown) => (typeof value === "string" ? value.trim() : ""
  * remaining clothes no longer cover them has a blanket round them, and the negative prompt rules out nudity.
  */
 export function picturePrompt(
-  outcome: StripHandOutcome,
+  outcome: Pick<StripHandOutcome, "table" | "winnerSeatIds">,
   looks: ReadonlyMap<string, string>,
   style: StyleProfile,
   uncovered = false,
@@ -136,7 +136,9 @@ export function picturePrompt(
       `Wide scene of a relaxed card night: exactly ${outcome.table.length} adults sit around a round poker table with cards${outcome.table.some((s) => s.chips) ? " and chips" : ""} on it, seen from across the table, warm lamplight.`,
       ...people,
       ...(lost.length ? [`Folded on a chair beside the table: ${list(lost)}.`] : []),
-      `${list(winners)} ${winners.length > 1 ? "have" : "has"} just won the hand and ${winners.length > 1 ? "look" : "looks"} pleased; the others laugh, groan or shake their heads.`,
+      winners.length
+        ? `${list(winners)} ${winners.length > 1 ? "have" : "has"} just won the hand and ${winners.length > 1 ? "look" : "looks"} pleased; the others laugh, groan or shake their heads.`
+        : "The hand is still being played: everyone studies their cards, teasing each other.",
       `Each person appears once and matches their reference picture's face and hair where one is given, but wears only what is listed here. Friendly, comic mood${uncovered ? "." : ", everyone fully covered by clothes or blanket."}`,
     ]
       .filter(Boolean)

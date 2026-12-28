@@ -52,6 +52,18 @@ export function outcomeText(outcome: StripHandOutcome, noChips: boolean): string
   return lines.join("\n");
 }
 
+/** The message that closes a game: who won, and what everyone is left in. */
+export function recapText(outcome: StripHandOutcome): string {
+  const winner = outcome.gameWinnerSeatId ? nameIn(outcome, outcome.gameWinnerSeatId) : null;
+  return [
+    "**Strip Poker — game over**",
+    winner ? `${winner} wins the game!` : "Nobody is left with the most: it ends level.",
+    "",
+    "**How everyone ends up**",
+    ...outcome.table.map((seat) => `- ${seat.name}: ${seat.wearing.length ? list(seat.wearing) : "nothing left"}`),
+  ].join("\n");
+}
+
 /** One call for every character's reaction, so they can play off each other. */
 export function reactionMessages(
   outcome: StripHandOutcome,
@@ -78,6 +90,12 @@ export function reactionMessages(
         ...(recentChat ? ["# The chat so far", recentChat, ""] : []),
         "# The hand that just ended",
         outcomeText(outcome, noChips),
+        "",
+        "# What just came off",
+        ...(outcome.lost.length
+          ? outcome.lost.map((loss) => `- ${nameIn(outcome, loss.seatId)} just lost: ${list(loss.items)}`)
+          : ["- Nothing: nobody lost any clothing this hand."]),
+        "React to these exact items: who lost them and what that leaves them in.",
         "",
         "# What each player has lost so far",
         ...outcome.table.map((seat) => `- ${seat.name}: ${seat.lost.length ? list(seat.lost) : "nothing"}`),

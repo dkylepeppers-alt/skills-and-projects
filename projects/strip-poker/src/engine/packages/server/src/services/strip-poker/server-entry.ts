@@ -11,6 +11,7 @@ import { pokerEngine } from "../../../../shared/src/features/turn-games/strip-po
 import type { PokerPublicView, StripHandOutcome } from "../../../../shared/src/features/turn-games/strip-poker/types.js";
 import {
   outcomeText,
+  recapText,
   picturePrompt,
   reactionMessages,
   readReactions,
@@ -507,8 +508,12 @@ export async function activate({ app, api }: ActivationContext) {
 
   async function postReactions(chatId: string, view: PokerPublicView, outcome: StripHandOutcome, chat: ChatRecord) {
     const players = await playersIn(chat);
-    const speakers = new Set(outcome.table.map((seat) => seat.seatId));
-    if (view.dealerCharacterId) speakers.add(view.dealerCharacterId);
+    const speakers = new Set(
+      view.config.reactWho === "winners_losers"
+        ? [...outcome.winnerSeatIds, ...outcome.lost.filter((loss) => loss.items.length).map((loss) => loss.seatId)]
+        : outcome.table.map((seat) => seat.seatId),
+    );
+    if (view.dealerCharacterId && view.config.reactWho !== "winners_losers") speakers.add(view.dealerCharacterId);
     const reacting = chat.characterIds.filter((id) => speakers.has(id)).flatMap((id) => players.get(id) ?? []);
     if (!reacting.length) return;
 
@@ -546,18 +551,26 @@ export async function activate({ app, api }: ActivationContext) {
         .then(() => resumeIllustrator(chatId))
         .catch((error) => runtime.logger.warn(error, "[strip-poker] could not put the Illustrator back"));
     }
+    // Neither may stop the game: a failure is logged and the next hand goes on.
+    const reactions = posted
+      .then(() => postReactions(chatId, view, outcome, chat))
+      .catch((error) => runtime.logger.warn(error, "[strip-poker] no reactions to hand %d", outcome.handNumber));
+    const draw = (messageId: () => Promise<string>) =>
+      paint(chatId, chat, view.config.gameId, outcome.handNumber, outcome.table, outcome.winnerSeatIds, messageId);
     return {
       posted,
-      // Neither may stop the game: a failure is logged and the next hand goes on.
-      reactions: posted
-        .then(() => postReactions(chatId, view, outcome, chat))
-        .catch((error) => runtime.logger.warn(error, "[strip-poker] no reactions to hand %d", outcome.handNumber)),
-      picture: posted
-        .then((messageId) =>
-          drawsHand(view, outcome)
-            ? paint(chatId, chat, view.config.gameId, outcome.handNumber, outcome.table, outcome.winnerSeatIds, async () => messageId)
-            : ("none" as const),
-        )
+      reactions,
+      // The last hand's picture goes on the recap that follows the reactions: the game's one final picture.
+      picture: (outcome.gameOver
+        ? reactions
+            .then(() =>
+              runtime.persistence.appendMessages(chatId, [
+                { role: "assistant", characterId: dealer, content: recapText(outcome), extra: { stripPokerRecap: view.config.gameId } },
+              ]),
+            )
+            .then(([recap]) => (view.config.drawWhen === "manual" ? ("none" as const) : draw(async () => recap!.id)))
+        : posted.then((messageId) => (drawsHand(view, outcome) ? draw(async () => messageId) : ("none" as const)))
+      )
         .catch((error) => {
           runtime.logger.warn(error, "[strip-poker] no picture for hand %d", outcome.handNumber);
           return "failed" as const;

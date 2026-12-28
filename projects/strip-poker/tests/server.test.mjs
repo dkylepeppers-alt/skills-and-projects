@@ -229,6 +229,43 @@ describe("after a hand", () => {
     assert.match(prompt[1].content, /- c: shirt and skirt/);
     assert.match(prompt[1].content, /- a: coat/);
   });
+  test("reactions are told exactly what came off", async () => {
+    const engine = await host();
+    engine.finishHand(NO_CHIPS, "b>a>c");
+    await posted(engine);
+    const prompt = engine.calls.model.at(-1).prompt.map((message) => message.content).join("\n");
+    assert.match(prompt, /a just lost: coat/);
+    assert.match(prompt, /c just lost: scarf/);
+  });
+  test("winners_losers: only the winner and whoever lost clothing react", async () => {
+    const engine = await host({ reactions: { reactions: [{ id: "b", text: "Mine!" }] } });
+    engine.finishHand({ chipMode: "normal", reactWho: "winners_losers", clothing: NO_CHIPS.clothing }, "b>a>c");
+    await posted(engine);
+    const system = engine.calls.model.at(-1).prompt[0].content;
+    assert.match(system, /\(id: b\)/);
+    assert.doesNotMatch(system, /\(id: c\)/);
+  });
+  const LAST = { chipMode: "none", clothing: { a: ["hat"], b: ["hat", "coat"], c: ["hat"] } };
+  test("the last hand posts a recap with the game's one final picture", async () => {
+    for (const drawWhen of ["game_end", "every_hand"]) {
+      const engine = await host();
+      engine.finishHand({ ...LAST, drawWhen }, "b>a>c");
+      assert.deepEqual(await posted(engine), { picture: "ready" });
+      const recap = engine.messages.find((message) => message.content.startsWith("**Strip Poker — game over**"));
+      assert.ok(recap, drawWhen);
+      assert.match(recap.content, /b wins the game/i);
+      assert.match(recap.content, /- b: hat and coat/);
+      const generated = engine.calls.requests.filter((call) => call.url === "/api/characters/avatar-generation");
+      assert.equal(generated.length, 1, drawWhen);
+      assert.equal(engine.calls.requests.find((c) => c.method === "PATCH").url, `/api/chats/chat/messages/${recap.id}/extra`);
+    }
+  });
+  test("with manual pictures the recap comes without one", async () => {
+    const engine = await host();
+    engine.finishHand({ ...LAST, drawWhen: "manual" }, "b>a>c");
+    assert.deepEqual(await posted(engine), { picture: "none" });
+    assert.ok(engine.messages.some((message) => message.content.startsWith("**Strip Poker — game over**")));
+  });
   test("the picture is made with everyone's avatar, the persona's included, and hung on the outcome message", async () => {
     const engine = await host();
     engine.finishHand(NO_CHIPS, "b>a>c");

@@ -35,6 +35,21 @@ describe("setup", () => {
     assert.deepEqual(state.stacks, { a: 0, b: 0 });
     assert.throws(() => engine.setup({ ...config, clothing: clothes({ a: 2 }) }, table("a", "b"), 1), /b has no clothing/);
   });
+  test("a name in the config replaces the seat's own", () => {
+    const config = engine.normalizeConfig({ seatNames: { a: "  Jake Morrison " } });
+    const state = engine.setup(config, table("a", "b"), 1);
+    assert.equal(state.seatNames.a, "Jake Morrison");
+    assert.equal(state.seats[0].displayName, "Jake Morrison");
+    assert.equal(state.seatNames.b, "b");
+  });
+  test("draw and reaction settings default and clamp", () => {
+    const defaults = engine.normalizeConfig({});
+    assert.deepEqual([defaults.drawWhen, defaults.reactWho], ["every_hand", "everyone"]);
+    const bogus = engine.normalizeConfig({ drawWhen: "bogus", reactWho: "x" });
+    assert.deepEqual([bogus.drawWhen, bogus.reactWho], ["every_hand", "everyone"]);
+    const set = engine.normalizeConfig({ drawWhen: "manual", reactWho: "winners_losers" });
+    assert.deepEqual([set.drawWhen, set.reactWho], ["manual", "winners_losers"]);
+  });
   test("clothing lists are cleaned, and each player has their own", () => {
     const { clothing } = engine.normalizeConfig({ clothing: { a: [" red   hat ", "", 7, "coat"], b: "hat" } });
     assert.deepEqual(clothing, { a: ["red hat", "coat"] });

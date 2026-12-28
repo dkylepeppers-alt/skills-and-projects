@@ -1053,7 +1053,8 @@ export const pokerEngine: TurnGameEngine<PokerState, PokerMove, PokerConfig, Pok
     const seatNames: Record<string, string> = {};
     const clothing: Record<string, ClothingItem[]> = {};
     const stacks: Record<string, number> = {};
-    for (const s of seatsIn) {
+    const seatList = seatsIn.map((s) => ({ ...s, displayName: config.seatNames?.[s.seatId] || s.displayName }));
+    for (const s of seatList) {
       seatNames[s.seatId] = s.displayName;
       stacks[s.seatId] = config.startingStack;
       clothing[s.seatId] = (config.clothing[s.seatId] ?? []).map((name) => ({ name, state: "worn" }));
@@ -1065,7 +1066,7 @@ export const pokerEngine: TurnGameEngine<PokerState, PokerMove, PokerConfig, Pok
     const state: PokerState = {
       config,
       seed,
-      seats: seatsIn.map((s) => ({ seatId: s.seatId, displayName: s.displayName, kind: s.kind })),
+      seats: seatList.map((s) => ({ seatId: s.seatId, displayName: s.displayName, kind: s.kind })),
       seatOrder,
       seatNames,
       stacks,

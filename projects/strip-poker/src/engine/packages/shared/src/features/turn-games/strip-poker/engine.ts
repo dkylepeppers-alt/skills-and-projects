@@ -115,6 +115,14 @@ function stackOf(state: PokerState, seatId: string): number {
 function noChips(state: PokerState): boolean {
   return state.config.chipMode === "none";
 }
+/** The smallest bet: the big blind, or one article without chips. */
+function minBet(state: PokerState): number {
+  return noChips(state) ? 1 : state.blinds.bigBlind;
+}
+/** An amount as the table counts it: chips, or articles without chips. */
+function amountOf(state: PokerState, n: number): string {
+  return noChips(state) ? `${n} article${n === 1 ? "" : "s"}` : `${n}`;
+}
 function itemsOf(state: PokerState, seatId: string, itemState: ClothingItem["state"]): string[] {
   return (state.clothing[seatId] ?? []).filter((item) => item.state === itemState).map((item) => item.name);
 }
@@ -124,7 +132,8 @@ function creditOf(state: PokerState, seatId: string): number {
 }
 /** Everything the seat can still bet: chips, unused clothing value in the pot, and what they are wearing. */
 function reachOf(state: PokerState, seatId: string): number {
-  if (noChips(state)) return 0; // the ante is the whole stake
+  // A no-chips game dealt before 1.2.0 counts an article at its old chip value: it keeps 1.1's fold-or-check rules.
+  if (noChips(state) && state.config.itemValue !== 1) return 0;
   return stackOf(state, seatId) + creditOf(state, seatId) + itemsOf(state, seatId, "worn").length * state.config.itemValue;
 }
 /** What a seat has left between hands, for ranking players. */
@@ -301,8 +310,8 @@ function handleCall(state: PokerState, seatId: string, events: GameEvent[]): Mov
   const items = commitChips(state, seatId, amt);
   markActed(state, seatId);
   const note = betNote(state, seatId, items);
-  record(state, events, { type: "call", seatId, message: `${nameOf(state, seatId)} calls ${amt}${note}.` });
-  setLast(state, seatId, `calls ${amt}`);
+  record(state, events, { type: "call", seatId, message: `${nameOf(state, seatId)} calls ${amountOf(state, amt)}${note}.` });
+  setLast(state, seatId, `calls ${amountOf(state, amt)}`);
   return closeOrContinue(state, events);
 }
 
@@ -310,7 +319,7 @@ function handleBet(state: PokerState, seatId: string, rawAmount: number, events:
   if (state.betToMatch > 0) return handleRaise(state, seatId, rawAmount, events); // leniency: bet w/ a bet outstanding -> raise toAmount=amount
   const stack = reachOf(state, seatId);
   if (stack <= 0) return fail("You have nothing left to bet.");
-  const min = Math.min(state.blinds.bigBlind, stack);
+  const min = Math.min(minBet(state), stack);
   const max = stack;
   const requested = Number.isFinite(rawAmount) ? Math.floor(rawAmount) : min;
   const clamped = Math.min(max, Math.max(min, requested));
@@ -319,12 +328,12 @@ function handleBet(state: PokerState, seatId: string, rawAmount: number, events:
   state.betToMatch = clamped;
   // A short all-in bet below the big blind still opens the street (nothing existed to call
   // before it) but doesn't shrink the increment future raises must meet.
-  if (clamped >= state.blinds.bigBlind) state.lastRaiseSize = clamped;
+  if (clamped >= minBet(state)) state.lastRaiseSize = clamped;
   clearActedExcept(state, seatId);
 
   const note = betNote(state, seatId, items);
-  record(state, events, { type: "bet", seatId, message: `${nameOf(state, seatId)} bets ${clamped}${note}.` });
-  setLast(state, seatId, `bets ${clamped}`);
+  record(state, events, { type: "bet", seatId, message: `${nameOf(state, seatId)} bets ${amountOf(state, clamped)}${note}.` });
+  setLast(state, seatId, `bets ${amountOf(state, clamped)}`);
   return closeOrContinue(state, events);
 }
 
@@ -371,8 +380,8 @@ function handleRaise(state: PokerState, seatId: string, rawToAmount: number, eve
   }
 
   const note = betNote(state, seatId, items);
-  record(state, events, { type: "raise", seatId, message: `${nameOf(state, seatId)} raises to ${clampedTo}${note}.` });
-  setLast(state, seatId, `raises to ${clampedTo}`);
+  record(state, events, { type: "raise", seatId, message: `${nameOf(state, seatId)} raises to ${amountOf(state, clampedTo)}${note}.` });
+  setLast(state, seatId, `raises to ${amountOf(state, clampedTo)}`);
   return closeOrContinue(state, events);
 }
 
@@ -414,7 +423,7 @@ function dealBoardCardsFor(state: PokerState, street: PokerStreet, events: GameE
   state.street = street;
   state.currentBets = {};
   state.betToMatch = 0;
-  state.lastRaiseSize = state.blinds.bigBlind;
+  state.lastRaiseSize = minBet(state);
   state.actedSeatIds = [];
 
   const label = street.charAt(0).toUpperCase() + street.slice(1);
@@ -482,6 +491,7 @@ function postAntes(state: PokerState, events: GameEvent[]): void {
     message: `Hand #${state.handNumber} — everyone antes an article of clothing. ${antes.join("; ")}.`,
     data: { handNumber: state.handNumber },
   });
+  state.lastRaiseSize = minBet(state);
   settleActionOrFastForward(state, events, firstToActPreflop(state));
 }
 
@@ -564,7 +574,7 @@ function dealNewHand(state: PokerState, events: GameEvent[]): void {
   state.allInSeatIds = [];
   state.actedSeatIds = [];
   state.betToMatch = 0;
-  state.lastRaiseSize = state.blinds.bigBlind;
+  state.lastRaiseSize = minBet(state);
   state.winnerSeatId = null;
   // handResults is intentionally left as the PREVIOUS hand's outcome (for the recap) until
   // this new hand concludes and overwrites it via resolveShowdown / finishHandByFold.
@@ -852,7 +862,7 @@ function legalMovesFor(state: PokerState, seatId: string): PokerMove[] {
 
   if (stack > 0 && responders > 0) {
     if (state.betToMatch === 0) {
-      moves.push({ type: "bet", amount: Math.min(state.blinds.bigBlind, stack) });
+      moves.push({ type: "bet", amount: Math.min(minBet(state), stack) });
     } else if (cap > state.betToMatch && !state.actedSeatIds.includes(seatId)) {
       moves.push({ type: "raise", toAmount: Math.min(cap, state.betToMatch + state.lastRaiseSize) });
     }
@@ -895,7 +905,8 @@ function holdings(state: PokerState, seatId: string): string {
 
 function stakesLine(state: PokerState): string {
   return noChips(state)
-    ? "This is strip poker without chips: everyone antes one article of clothing each hand, and everyone who doesn't win the hand loses it."
+    ? "This is strip poker without chips: everyone antes one article of clothing each hand, and bets are counted in " +
+        "articles. Whoever doesn't win the hand loses every article they put in that someone matched; the winner keeps theirs."
     : `This is strip poker: once chips run short, clothing covers a bet at ${state.config.itemValue} an article. ` +
         "An article put up and lost comes off; the winner keeps theirs. A player is out with no chips and no clothing left.";
 }
@@ -947,21 +958,19 @@ function buildInstructions(state: PokerState, seatId: string): string {
   actions.push(toCall <= 0 ? "check" : `call ${call}${callItems.length ? ` (puts up your ${callItems.join(", ")})` : ""}`);
   if (stack > 0 && othersActive(state, seatId) > 0) {
     if (state.betToMatch === 0) {
-      actions.push(`bet: min ${Math.min(state.blinds.bigBlind, stack)} max ${stack} — amount = what you put in`);
+      actions.push(`bet: min ${Math.min(minBet(state), stack)} max ${stack} — amount = what you put in${noChips(state) ? ", in articles" : ""}`);
     } else if (cap > state.betToMatch && !state.actedSeatIds.includes(seatId)) {
       const minTo = Math.min(cap, state.betToMatch + state.lastRaiseSize);
       actions.push(`raise: min-to ${minTo}, max-to ${cap} (all-in) — toAmount = TOTAL you raise to`);
     }
   }
-  if (stack > 0) actions.push("all_in (every chip and every article you are wearing)");
+  if (stack > 0) actions.push(noChips(state) ? "all_in (every article you are wearing)" : "all_in (every chip and every article you are wearing)");
   const chipsTo = currentBet(state, seatId) + creditOf(state, seatId) + stackOf(state, seatId);
-  if (noChips(state)) {
-    return (
-      "Legal actions: fold | check. There is no betting: your ante is already in, and folding loses it, so check to see " +
-      "the cards out unless your character would really throw the hand away. Never invent cards. Call the tool with exactly one action."
-    );
-  }
-  const clothingNote = stack > 0 ? `Chips alone reach ${chipsTo} this street; above that you put up clothing. ` : "";
+  const clothingNote = noChips(state)
+    ? "Every amount is a number of articles of clothing: a bet of 2 puts up your next 2 articles. "
+    : stack > 0
+      ? `Chips alone reach ${chipsTo} this street; above that you put up clothing. `
+      : "";
 
   return (
     `Legal actions: ${actions.join(" | ")}. ` +
@@ -1053,7 +1062,8 @@ export const pokerEngine: TurnGameEngine<PokerState, PokerMove, PokerConfig, Pok
     const seatNames: Record<string, string> = {};
     const clothing: Record<string, ClothingItem[]> = {};
     const stacks: Record<string, number> = {};
-    for (const s of seatsIn) {
+    const seatList = seatsIn.map((s) => ({ ...s, displayName: config.seatNames?.[s.seatId] || s.displayName }));
+    for (const s of seatList) {
       seatNames[s.seatId] = s.displayName;
       stacks[s.seatId] = config.startingStack;
       clothing[s.seatId] = (config.clothing[s.seatId] ?? []).map((name) => ({ name, state: "worn" }));
@@ -1065,7 +1075,7 @@ export const pokerEngine: TurnGameEngine<PokerState, PokerMove, PokerConfig, Pok
     const state: PokerState = {
       config,
       seed,
-      seats: seatsIn.map((s) => ({ seatId: s.seatId, displayName: s.displayName, kind: s.kind })),
+      seats: seatList.map((s) => ({ seatId: s.seatId, displayName: s.displayName, kind: s.kind })),
       seatOrder,
       seatNames,
       stacks,

@@ -9,6 +9,13 @@ import type { Card } from "./deck.js";
 
 /** `normal`: Poker's starting stack. `short`: a stack counted in big blinds. `none`: clothing is the only stake. */
 export type ChipMode = "normal" | "short" | "none";
+/** When the table is drawn on its own: every hand, a hand that took clothes off, the end of the game, or never. */
+export type DrawWhen = "every_hand" | "clothes_off" | "game_end" | "manual";
+/** Who reacts after a hand: every character at the table, or only the hand's winners and losers. */
+export type ReactWho = "everyone" | "winners_losers";
+const DRAW_WHEN: readonly DrawWhen[] = ["every_hand", "clothes_off", "game_end", "manual"];
+const REACT_WHO: readonly ReactWho[] = ["everyone", "winners_losers"];
+export const MAX_SEAT_NAME_CHARS = 60;
 
 export interface PokerConfig {
   chipMode: ChipMode;
@@ -40,6 +47,10 @@ export interface PokerConfig {
    * shuffling, or any rule — see `pokerEngine.announcerCharacterId`.
    */
   dealerCharacterId: string | null;
+  /** Names that replace the seats' own, by seat id (the persona's card name, where the Engine only says "You"). */
+  seatNames: Record<string, string>;
+  drawWhen: DrawWhen;
+  reactWho: ReactWho;
 }
 
 export const pokerConfigSchema = z.object({
@@ -53,6 +64,9 @@ export const pokerConfigSchema = z.object({
   blindIncreaseEveryHands: z.number(),
   handLimit: z.number(),
   dealerCharacterId: z.string().nullable(),
+  seatNames: z.record(z.string(), z.string()),
+  drawWhen: z.enum(["every_hand", "clothes_off", "game_end", "manual"]),
+  reactWho: z.enum(["everyone", "winners_losers"]),
 });
 
 /** An article's default worth, in big blinds. */
@@ -81,6 +95,17 @@ export function cleanClothing(raw: unknown): Record<string, string[]> {
   );
 }
 
+/** Trimmed, non-empty, bounded names by seat id. */
+function cleanSeatNames(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(
+    Object.entries(raw).flatMap(([seatId, name]) => {
+      const clean = typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, MAX_SEAT_NAME_CHARS) : "";
+      return clean ? [[seatId, clean]] : [];
+    }),
+  );
+}
+
 export const DEFAULT_POKER_CONFIG: PokerConfig = {
   chipMode: "normal",
   shortStackBigBlinds: 20,
@@ -92,6 +117,9 @@ export const DEFAULT_POKER_CONFIG: PokerConfig = {
   blindIncreaseEveryHands: 0,
   handLimit: 0,
   dealerCharacterId: null,
+  seatNames: {},
+  drawWhen: "every_hand",
+  reactWho: "everyone",
 };
 
 /** Integer-clamp a raw config into house-rule bounds. `smallBlind`'s ceiling depends
@@ -111,7 +139,8 @@ export function clampPokerConfig(raw: Partial<PokerConfig> | Record<string, unkn
   const maxSmallBlind = chipMode === "normal" ? Math.max(1, Math.floor(normalStack / 4)) : 1000;
   const smallBlind = clamp(intOr(r.smallBlind, DEFAULT_POKER_CONFIG.smallBlind), 1, maxSmallBlind);
   const startingStack = chipMode === "none" ? 0 : chipMode === "short" ? shortStackBigBlinds * smallBlind * 2 : normalStack;
-  const itemValue = clamp(intOr(r.itemValue, smallBlind * 2 * DEFAULT_ITEM_BIG_BLINDS), 1, 1_000_000);
+  // Without chips an article is the unit every bet is counted in.
+  const itemValue = chipMode === "none" ? 1 : clamp(intOr(r.itemValue, smallBlind * 2 * DEFAULT_ITEM_BIG_BLINDS), 1, 1_000_000);
   const blindIncreaseEveryHands = Math.max(0, intOr(r.blindIncreaseEveryHands, DEFAULT_POKER_CONFIG.blindIncreaseEveryHands));
   const handLimit = Math.max(0, intOr(r.handLimit, DEFAULT_POKER_CONFIG.handLimit));
   const dealerCharacterId = typeof r.dealerCharacterId === "string" && r.dealerCharacterId.trim() ? r.dealerCharacterId : null;
@@ -127,6 +156,9 @@ export function clampPokerConfig(raw: Partial<PokerConfig> | Record<string, unkn
     blindIncreaseEveryHands,
     handLimit,
     dealerCharacterId,
+    seatNames: cleanSeatNames(r.seatNames),
+    drawWhen: DRAW_WHEN.includes(r.drawWhen as DrawWhen) ? (r.drawWhen as DrawWhen) : DEFAULT_POKER_CONFIG.drawWhen,
+    reactWho: REACT_WHO.includes(r.reactWho as ReactWho) ? (r.reactWho as ReactWho) : DEFAULT_POKER_CONFIG.reactWho,
   };
 }
 

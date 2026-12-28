@@ -11,6 +11,7 @@ import { pokerEngine } from "../../../../shared/src/features/turn-games/strip-po
 import type { PokerPublicView, StripHandOutcome } from "../../../../shared/src/features/turn-games/strip-poker/types.js";
 import {
   outcomeText,
+  recapText,
   picturePrompt,
   reactionMessages,
   readReactions,
@@ -58,11 +59,14 @@ interface Runtime {
   };
   persistence: {
     getChat(chatId: string): Promise<ChatRecord | null>;
-    listMessages(chatId: string): Promise<Array<{ role: string; characterId: string | null; content: string; extra: string }>>;
+    listMessages(chatId: string): Promise<Array<{ id: string; role: string; characterId: string | null; content: string; extra: string }>>;
     appendMessages(
       chatId: string,
       inputs: Array<{ role: "assistant"; characterId: string | null; content: string; extra?: Json }>,
     ): Promise<Array<{ id: string }>>;
+    updateChatMetadata(input: { chatId: string; metadata: Json; updatedAt: string }): Promise<void>;
+    /** Capability API 1.341: the Engine's queued patch. Keys merge; undefined removes one. */
+    patchChatMetadata?(chatId: string, patch: (current: Json) => Json | Promise<Json>): Promise<void>;
   };
   resources: {
     getCharacters(ids: string[]): Promise<CardRow[]>;
@@ -111,6 +115,8 @@ interface ActivationContext {
   };
 }
 
+type Table = StripHandOutcome["table"];
+
 /** What follows one hand. Kept for the life of the server, so a reload of the page finds it again. */
 interface FollowUp {
   posted: Promise<string>;
@@ -125,6 +131,10 @@ const EVERYDAY = "shoes, socks, t-shirt, jeans, underwear";
 const PICTURE = { width: 1216, height: 832 };
 /** The Engine sends at most this many reference pictures to the provider. */
 const MAX_REFERENCES = 4;
+/** The longest prompt a user may send. */
+const MAX_PROMPT_CHARS = 4000;
+/** Where the chat keeps the agents a game took off. */
+const PAUSED_KEY = "stripPokerPausedAgents";
 const NAME = "strip poker table";
 const OVERRIDE_ID = "avatar:strip-poker-table";
 
@@ -139,6 +149,8 @@ const record = (value: unknown): Json => {
   }
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
 };
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -279,8 +291,11 @@ export async function activate({ app, api }: ActivationContext) {
       [human, ...chat.characterIds].map(async (seatId) => ({
         seatId,
         human: seatId === human,
-        name: players.get(seatId)?.name ?? "You",
+        // The card's own name: the Engine says "You" for a persona taken from the character library.
+        name: players.get(seatId)?.name ?? "Player",
         minor: players.get(seatId)?.minor ?? false,
+        // Drawn under the blanket: the card states no adult age (see provenAdult).
+        blanket: !!players.get(seatId) && players.get(seatId)?.minor !== true && players.get(seatId)?.adult !== true,
         ...(await clothesOf(chatId, players.get(seatId)?.id ?? seatId).catch((error) => {
           runtime.logger.warn(error, "[strip-poker] could not read the outfit of %s", seatId);
           return { outfit: null as string | null, items: [] as string[] };
@@ -328,72 +343,195 @@ export async function activate({ app, api }: ActivationContext) {
     return profile.baseStyle === "auto" ? { negativeTags: profile.negativeTags } : profile;
   }
 
-  /** Draws the table, keeps the picture in the chat's gallery and hangs it on the outcome message. */
-  async function drawTable(chatId: string, messageId: string, outcome: StripHandOutcome, chat: ChatRecord) {
-    const metadata = record(chat.metadata);
-    const images = runtime.integrations?.images;
-    const connectionId = await imageConnection(metadata);
-    if (!images || !connectionId) return "none" as const;
+  /**
+   * Takes the chat's illustrating agents (the Illustrator, and any other whose id names it) off while a game runs, so
+   * their pictures don't compete with the table's. Which ones were taken off is kept in the chat, so a game that was
+   * abandoned leaves them to be put back when the next one ends.
+   */
+  /** The change pausing makes to this metadata: only the two keys it owns, or null when there is nothing to pause. */
+  function pausedPatch(metadata: Json): Json | null {
+    const active = strings(metadata.activeAgentIds);
+    const paused = active.filter((id) => /illustrator/i.test(id));
+    if (!paused.length) return null;
+    return {
+      activeAgentIds: active.filter((id) => !paused.includes(id)),
+      [PAUSED_KEY]: [...new Set([...strings(metadata[PAUSED_KEY]), ...paused])],
+    };
+  }
 
+  /** The change resuming makes: the paused agents back in the list, and the record of them gone. */
+  function resumedPatch(metadata: Json): Json | null {
+    if (!(PAUSED_KEY in metadata)) return null;
+    const active = strings(metadata.activeAgentIds);
+    const paused = strings(metadata[PAUSED_KEY]);
+    return { activeAgentIds: [...active, ...paused.filter((id) => !active.includes(id))], [PAUSED_KEY]: undefined };
+  }
+
+  /**
+   * Applies one of the patches above. Through the Engine's queued patch where it has one, so no other write to the chat
+   * is lost; else read, change and write the whole metadata back.
+   */
+  async function changeAgents(chatId: string, change: (metadata: Json) => Json | null) {
+    const { persistence } = runtime;
+    if (persistence.patchChatMetadata) {
+      await persistence.patchChatMetadata(chatId, (current) => change(record(current)) ?? {});
+      return;
+    }
+    const chat = await persistence.getChat(chatId);
+    if (!chat) return;
+    const metadata = record(chat.metadata);
+    const patch = change(metadata);
+    if (!patch) return;
+    const next: Json = { ...metadata, ...patch };
+    for (const [key, value] of Object.entries(patch)) if (value === undefined) delete next[key];
+    await persistence.updateChatMetadata({ chatId, metadata: next, updatedAt: new Date().toISOString() });
+  }
+
+  const pauseIllustrator = (chatId: string) => changeAgents(chatId, pausedPatch);
+
+  /** Puts back the agents a game took off. */
+  const resumeIllustrator = (chatId: string) => changeAgents(chatId, resumedPatch);
+
+  /** The chats a picture is being drawn for, with how many are under way. */
+  const drawing = new Map<string, number>();
+  /** The last picture of each game, by `chatId:gameId`: the next one starts from it. */
+  const lastPicture = new Map<string, { url: string; uncovered: boolean }>();
+
+  /** What the picture of this table would be sent as, and whether the age rule keeps it covered. */
+  async function tableScene(chat: ChatRecord, table: Table, winnerSeatIds: string[]) {
+    const metadata = record(chat.metadata);
     const players = await playersIn(chat);
     const looks = new Map([...players].map(([id, player]) => [id, player.looks]));
     // Uncovered only when every seat, the persona's included, is a card that states an adult age.
-    const uncovered = outcome.table.every((seat) => players.get(seat.seatId)?.adult === true);
-    const { prompt, negativePrompt } = picturePrompt(
-      outcome,
+    const uncovered = table.every((seat) => players.get(seat.seatId)?.adult === true);
+    const scene = picturePrompt(
+      { table, winnerSeatIds },
       looks,
       await pictureStyle(metadata).catch(() => ({})),
       uncovered,
     );
-    // Every seat with an avatar, the persona's included, in table order.
-    const avatars = outcome.table
-      .flatMap((seat) => players.get(seat.seatId)?.avatarPath ?? [])
-      .slice(0, MAX_REFERENCES);
-    const referenceImages = (await Promise.all(avatars.map((url) => api.media.read(url).catch(() => null)))).flatMap(
-      (picture) => (picture ? [`data:${picture.mimeType};base64,${base64Of(picture.bytes)}`] : []),
-    );
-
-    const painted = (await engineCall("POST", "/api/characters/avatar-generation", {
-      connectionId,
-      name: NAME,
-      appearance: prompt,
-      purpose: "avatar",
-      ...PICTURE,
-      ...(referenceImages.length ? { referenceImages, preferReferenceOutfit: false } : {}),
-      promptOverrides: [{ id: OVERRIDE_ID, prompt, negativePrompt }],
-    })) as { image?: unknown; provider?: unknown; model?: unknown };
-    const picture = dataUrlParts(painted.image);
-    if (!picture) throw new Error("The image connection returned no picture.");
-
-    const ext = picture.type === "jpeg" ? "jpg" : picture.type;
-    const filePath = images.save(chatId, picture.data, ext);
-    const saved = await images.addToChatGallery?.({
-      chatId,
-      filePath,
-      prompt,
-      provider: text(painted.provider) || "image_generation",
-      model: text(painted.model) || "unknown",
-      ...PICTURE,
-    });
-    const filename = filePath.split("/").pop()!;
-    await engineCall("PATCH", `/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}/extra`, {
-      attachments: [
-        {
-          type: "image",
-          url: `/api/gallery/file/${encodeURIComponent(chatId)}/${encodeURIComponent(filename)}`,
-          filename: `strip-poker-hand-${outcome.handNumber}.${ext}`,
-          prompt,
-          ...(saved ? { galleryId: saved.id } : {}),
-        },
-      ],
-    });
-    return "ready" as const;
+    return { ...scene, uncovered, players };
   }
+
+  /**
+   * Draws a table, keeps the picture in the chat's gallery and hangs it on `messageId`. `prompt` replaces the written
+   * prompt; the negative prompt is always the scene's own. One failed try is retried before it counts.
+   */
+  async function paint(
+    chatId: string,
+    chat: ChatRecord,
+    gameId: string,
+    handNumber: number,
+    table: Table,
+    winnerSeatIds: string[],
+    messageId: () => Promise<string>,
+    edited?: string,
+  ) {
+    const images = runtime.integrations?.images;
+    const connectionId = await imageConnection(record(chat.metadata));
+    if (!images || !connectionId) return "none" as const;
+    drawing.set(chatId, (drawing.get(chatId) ?? 0) + 1);
+    try {
+      const scene = await tableScene(chat, table, winnerSeatIds);
+      // An edited prompt only where the picture may be uncovered anyway; a covered table keeps its own wording.
+      const prompt = edited?.trim() && scene.uncovered ? edited.trim().slice(0, MAX_PROMPT_CHARS) : scene.prompt;
+      const negativePrompt = scene.negativePrompt;
+      // The game's last picture first, so the table and the faces carry over; then every seat's avatar, in table order.
+      // A covered picture never starts from an uncovered one.
+      const last = lastPicture.get(`${chatId}:${gameId}`);
+      const previous = last && (scene.uncovered || !last.uncovered) ? last.url : null;
+      const avatars = [
+        ...(previous ? [previous] : []),
+        ...table.flatMap((seat) => scene.players.get(seat.seatId)?.avatarPath ?? []),
+      ].slice(0, MAX_REFERENCES);
+      const referenceImages = (await Promise.all(avatars.map((url) => api.media.read(url).catch(() => null)))).flatMap(
+        (picture) => (picture ? [`data:${picture.mimeType};base64,${base64Of(picture.bytes)}`] : []),
+      );
+      const request = {
+        connectionId,
+        name: NAME,
+        appearance: prompt,
+        purpose: "avatar",
+        ...PICTURE,
+        ...(referenceImages.length ? { referenceImages, preferReferenceOutfit: false } : {}),
+        promptOverrides: [{ id: OVERRIDE_ID, prompt, negativePrompt }],
+      };
+      let painted: { image?: unknown; provider?: unknown; model?: unknown };
+      try {
+        painted = (await engineCall("POST", "/api/characters/avatar-generation", request)) as typeof painted;
+      } catch {
+        painted = (await engineCall("POST", "/api/characters/avatar-generation", request)) as typeof painted;
+      }
+      const picture = dataUrlParts(painted.image);
+      if (!picture) throw new Error("The image connection returned no picture.");
+
+      const ext = picture.type === "jpeg" ? "jpg" : picture.type;
+      const filePath = images.save(chatId, picture.data, ext);
+      const saved = await images.addToChatGallery?.({
+        chatId,
+        filePath,
+        prompt,
+        provider: text(painted.provider) || "image_generation",
+        model: text(painted.model) || "unknown",
+        ...PICTURE,
+      });
+      const filename = filePath.split("/").pop()!;
+      const url = `/api/gallery/file/${encodeURIComponent(chatId)}/${encodeURIComponent(filename)}`;
+      const target = await messageId();
+      await engineCall("PATCH", `/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(target)}/extra`, {
+        attachments: [
+          {
+            type: "image",
+            url,
+            filename: `strip-poker-hand-${handNumber}.${ext}`,
+            prompt,
+            ...(saved ? { galleryId: saved.id } : {}),
+          },
+        ],
+      });
+      // An edited picture is for itself: the next one still starts from the table as the game drew it.
+      if (prompt === scene.prompt) lastPicture.set(`${chatId}:${gameId}`, { url, uncovered: scene.uncovered });
+      return "ready" as const;
+    } finally {
+      const left = (drawing.get(chatId) ?? 1) - 1;
+      if (left > 0) drawing.set(chatId, left);
+      else drawing.delete(chatId);
+    }
+  }
+
+  /** The table as it stands in a view: what everyone has on (what is in the pot is still worn), and who is out. */
+  const tableOf = (view: PokerPublicView): Table =>
+    view.seats.map((seat) => ({
+      seatId: seat.seatId,
+      name: seat.displayName,
+      chips: seat.stack,
+      wearing: [...seat.wearing, ...seat.inPot],
+      lost: seat.lost,
+      out: seat.busted,
+    }));
+
+  async function liveView(chatId: string): Promise<PokerPublicView | null> {
+    const { view } = (await engineCall("GET", `/api/turn-games/${encodeURIComponent(chatId)}/state`)) as {
+      view: PokerPublicView | null;
+    };
+    return view?.gameType === "strip-poker" ? view : null;
+  }
+
+  /** Whether a hand's own picture is drawn without being asked for. */
+  const drawsHand = (view: PokerPublicView, outcome: StripHandOutcome) => {
+    // A game dealt before 1.2.0 has no setting: it drew every hand.
+    const when = view.config.drawWhen ?? "every_hand";
+    return when === "every_hand" || (when === "clothes_off" && outcome.lost.some((loss) => loss.items.length > 0));
+  };
 
   async function postReactions(chatId: string, view: PokerPublicView, outcome: StripHandOutcome, chat: ChatRecord) {
     const players = await playersIn(chat);
-    const speakers = new Set(outcome.table.map((seat) => seat.seatId));
-    if (view.dealerCharacterId) speakers.add(view.dealerCharacterId);
+    const speakers = new Set(
+      view.config.reactWho === "winners_losers"
+        ? [...outcome.winnerSeatIds, ...outcome.lost.filter((loss) => loss.items.length).map((loss) => loss.seatId)]
+        : outcome.table.map((seat) => seat.seatId),
+    );
+    if (view.dealerCharacterId && view.config.reactWho !== "winners_losers") speakers.add(view.dealerCharacterId);
     const reacting = chat.characterIds.filter((id) => speakers.has(id)).flatMap((id) => players.get(id) ?? []);
     if (!reacting.length) return;
 
@@ -426,14 +564,31 @@ export async function activate({ app, api }: ActivationContext) {
         },
       ])
       .then(([message]) => message!.id);
+    if (outcome.gameOver) {
+      posted
+        .then(() => resumeIllustrator(chatId))
+        .catch((error) => runtime.logger.warn(error, "[strip-poker] could not put the Illustrator back"));
+    }
+    // Neither may stop the game: a failure is logged and the next hand goes on.
+    const reactions = posted
+      .then(() => postReactions(chatId, view, outcome, chat))
+      .catch((error) => runtime.logger.warn(error, "[strip-poker] no reactions to hand %d", outcome.handNumber));
+    const draw = (messageId: () => Promise<string>) =>
+      paint(chatId, chat, view.config.gameId, outcome.handNumber, outcome.table, outcome.winnerSeatIds, messageId);
     return {
       posted,
-      // Neither may stop the game: a failure is logged and the next hand goes on.
-      reactions: posted
-        .then(() => postReactions(chatId, view, outcome, chat))
-        .catch((error) => runtime.logger.warn(error, "[strip-poker] no reactions to hand %d", outcome.handNumber)),
-      picture: posted
-        .then((messageId) => drawTable(chatId, messageId, outcome, chat))
+      reactions,
+      // The last hand's picture goes on the recap that follows the reactions: the game's one final picture.
+      picture: (outcome.gameOver
+        ? reactions
+            .then(() =>
+              runtime.persistence.appendMessages(chatId, [
+                { role: "assistant", characterId: dealer, content: recapText(outcome), extra: { stripPokerRecap: view.config.gameId } },
+              ]),
+            )
+            .then(([recap]) => (view.config.drawWhen === "manual" ? ("none" as const) : draw(async () => recap!.id)))
+        : posted.then((messageId) => (drawsHand(view, outcome) ? draw(async () => messageId) : ("none" as const)))
+      )
         .catch((error) => {
           runtime.logger.warn(error, "[strip-poker] no picture for hand %d", outcome.handNumber);
           return "failed" as const;
@@ -456,7 +611,9 @@ export async function activate({ app, api }: ActivationContext) {
           const bots = botCharacterIds.filter((id) => seats.some((seat) => seat.seatId === id)).slice(0, 7);
           if (!bots.length || !seats.some((seat) => seat.seatId === humanSeatId)) return null;
           const clothing = Object.fromEntries(seats.map((seat) => [seat.seatId, seat.items]));
-          return { config: { chipMode: "normal", clothing, gameId: crypto.randomUUID() }, botCharacterIds: bots };
+          const seatNames = Object.fromEntries(seats.map((seat) => [seat.seatId, seat.name]));
+          await pauseIllustrator(chatId).catch((error) => runtime.logger.warn(error, "[strip-poker] could not pause the Illustrator"));
+          return { config: { chipMode: "normal", clothing, seatNames, gameId: crypto.randomUUID() }, botCharacterIds: bots };
         },
       }),
     );
@@ -505,6 +662,140 @@ export async function activate({ app, api }: ActivationContext) {
               }
               await follow.posted;
               return { posted: true };
+            },
+          },
+          {
+            // Writes an age into the card's own age field, from the setup screen's blanket marker.
+            method: "POST",
+            path: "/:chatId/seats/:seatId/age",
+            async handler(_request, { params, body }) {
+              const chat = await runtime.persistence.getChat(params.chatId ?? "");
+              if (!chat) return reply(404, { error: "Chat not found." });
+              const age = record(body).age;
+              if (typeof age !== "number" || !Number.isInteger(age) || age < ADULT_AGE || age > 120) {
+                return reply(400, { error: "An age is a whole number from 18 to 120." });
+              }
+              const player = (await playersIn(chat)).get(params.seatId ?? "");
+              if (!player) return reply(404, { error: "Nobody sits there." });
+              // A card that gives an age under 18 keeps it: this box is for cards that state none.
+              if (player.minor) return reply(403, { error: "This card gives an age under 18." });
+              // Personas and characters are both cards, saved through the one card route.
+              const [row] = [
+                ...(await runtime.resources.getCharacters([player.id]).catch(() => [])),
+                ...(await runtime.resources.listPersonas([player.id]).catch(() => [])),
+              ];
+              if (!row) return reply(404, { error: "The card is gone." });
+              const extensions = record(record(row.data).extensions);
+              await engineCall("PATCH", `/api/characters/${encodeURIComponent(player.id)}`, {
+                data: { extensions: { ...extensions, age } },
+              });
+              return { ok: true };
+            },
+          },
+          {
+            method: "POST",
+            path: "/:chatId/game/:moment",
+            async handler(_request, { params }) {
+              const { chatId = "", moment } = params;
+              if (moment !== "start" && moment !== "end") return reply(404, { error: "Unknown moment." });
+              if (!(await runtime.persistence.getChat(chatId))) return reply(404, { error: "Chat not found." });
+              await (moment === "start" ? pauseIllustrator(chatId) : resumeIllustrator(chatId));
+              return { ok: true };
+            },
+          },
+          {
+            method: "GET",
+            path: "/:chatId/picture/status",
+            handler: (_request, { params }) => ({ drawing: drawing.has(params.chatId ?? "") }),
+          },
+          {
+            // The prompt the next picture of this table would be sent with, for the board to show and edit.
+            method: "GET",
+            path: "/:chatId/picture/prompt",
+            async handler(_request, { params }) {
+              const chat = await runtime.persistence.getChat(params.chatId ?? "");
+              if (!chat) return reply(404, { error: "Chat not found." });
+              const view = await liveView(params.chatId!);
+              if (!view) return reply(404, { error: "No game at this table." });
+              const outcome = view.status !== "active" ? view.lastOutcome : null;
+              const table = outcome ? outcome.table : tableOf(view);
+              const scene = await tableScene(chat, table, outcome ? outcome.winnerSeatIds : []);
+              if (table.some((seat) => scene.players.get(seat.seatId)?.minor)) {
+                return reply(403, { error: "A player's card gives an age under 18." });
+              }
+              return { prompt: scene.prompt, guarded: !scene.uncovered };
+            },
+          },
+          {
+            // A picture on request: of a finished hand (onto its outcome message), else of the table right now.
+            method: "POST",
+            path: "/:chatId/picture",
+            async handler(_request, { params, body }) {
+              const chatId = params.chatId ?? "";
+              const chat = await runtime.persistence.getChat(chatId);
+              if (!chat) return reply(404, { error: "Chat not found." });
+              if (app.activeGenerations?.has(chatId)) return reply(409, { error: "The table is still playing." });
+              const view = await liveView(chatId);
+              if (!view) return reply(404, { error: "No game at this table." });
+              const { prompt, hand } = record(body);
+              const outcome = hand !== undefined && view.lastOutcome?.handNumber === Number(hand) ? view.lastOutcome : null;
+              if (hand !== undefined && !outcome) return reply(404, { error: "That hand is not the last one played." });
+              // Between hands the picture is of the hand just played, as the prompt route shows it.
+              const shown = outcome ?? (view.status !== "active" ? view.lastOutcome : null);
+              const table = shown ? shown.table : tableOf(view);
+              const players = await playersIn(chat);
+              if (table.some((seat) => players.get(seat.seatId)?.minor)) {
+                return reply(403, { error: "A player's card gives an age under 18." });
+              }
+              if (typeof prompt === "string" && prompt.trim()) {
+                const scene = await tableScene(chat, table, shown?.winnerSeatIds ?? []);
+                if (!scene.uncovered) {
+                  return reply(403, { error: "Every card at the table needs a stated age of 18 or over before the prompt can be edited." });
+                }
+              }
+              const gameId = view.config.gameId;
+              const key = `${gameId}:${outcome?.handNumber}`;
+              const messageId = outcome
+                ? async () => {
+                    const posted = followUps.get(`${chatId}:${key}`)?.posted;
+                    if (posted && !outcome.gameOver) return posted;
+                    const messages = await runtime.persistence.listMessages(chatId);
+                    // The game's last picture lives on its recap.
+                    const recap = outcome.gameOver
+                      ? messages.find((message) => record(message.extra).stripPokerRecap === gameId)
+                      : undefined;
+                    if (recap) return recap.id;
+                    const found = messages.find((message) => record(message.extra).stripPokerHand === key);
+                    if (!found) throw new Error("The hand's outcome message is gone.");
+                    return found.id;
+                  }
+                : async () => {
+                    const [message] = await runtime.persistence.appendMessages(chatId, [
+                      {
+                        role: "assistant" as const,
+                        characterId: null,
+                        content: `**Strip Poker** — the table, hand ${view.handNumber}.`,
+                        extra: { stripPokerPicture: gameId },
+                      },
+                    ]);
+                    return message!.id;
+                  };
+              try {
+                const picture = await paint(
+                  chatId,
+                  chat,
+                  gameId,
+                  outcome?.handNumber ?? view.handNumber ?? 0,
+                  table,
+                  shown?.winnerSeatIds ?? [],
+                  messageId,
+                  typeof prompt === "string" ? prompt : undefined,
+                );
+                return { picture };
+              } catch (error) {
+                runtime.logger.warn(error, "[strip-poker] no picture on request");
+                return { picture: "failed" };
+              }
             },
           },
           {

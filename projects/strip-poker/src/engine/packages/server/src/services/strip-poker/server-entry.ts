@@ -379,7 +379,7 @@ export async function activate({ app, api }: ActivationContext) {
   /** The chats a picture is being drawn for, with how many are under way. */
   const drawing = new Map<string, number>();
   /** The last picture of each game, by `chatId:gameId`: the next one starts from it. */
-  const lastPicture = new Map<string, string>();
+  const lastPicture = new Map<string, { url: string; uncovered: boolean }>();
 
   /** What the picture of this table would be sent as, and whether the age rule keeps it covered. */
   async function tableScene(chat: ChatRecord, table: Table, winnerSeatIds: string[]) {
@@ -417,10 +417,13 @@ export async function activate({ app, api }: ActivationContext) {
     drawing.set(chatId, (drawing.get(chatId) ?? 0) + 1);
     try {
       const scene = await tableScene(chat, table, winnerSeatIds);
-      const prompt = edited?.trim() ? edited.trim().slice(0, MAX_PROMPT_CHARS) : scene.prompt;
+      // An edited prompt only where the picture may be uncovered anyway; a covered table keeps its own wording.
+      const prompt = edited?.trim() && scene.uncovered ? edited.trim().slice(0, MAX_PROMPT_CHARS) : scene.prompt;
       const negativePrompt = scene.negativePrompt;
       // The game's last picture first, so the table and the faces carry over; then every seat's avatar, in table order.
-      const previous = lastPicture.get(`${chatId}:${gameId}`);
+      // A covered picture never starts from an uncovered one.
+      const last = lastPicture.get(`${chatId}:${gameId}`);
+      const previous = last && (scene.uncovered || !last.uncovered) ? last.url : null;
       const avatars = [
         ...(previous ? [previous] : []),
         ...table.flatMap((seat) => scene.players.get(seat.seatId)?.avatarPath ?? []),
@@ -470,7 +473,7 @@ export async function activate({ app, api }: ActivationContext) {
           },
         ],
       });
-      lastPicture.set(`${chatId}:${gameId}`, url);
+      lastPicture.set(`${chatId}:${gameId}`, { url, uncovered: scene.uncovered });
       return "ready" as const;
     } finally {
       const left = (drawing.get(chatId) ?? 1) - 1;
@@ -682,6 +685,12 @@ export async function activate({ app, api }: ActivationContext) {
               const players = await playersIn(chat);
               if (table.some((seat) => players.get(seat.seatId)?.minor)) {
                 return reply(403, { error: "A player's card gives an age under 18." });
+              }
+              if (typeof prompt === "string" && prompt.trim()) {
+                const scene = await tableScene(chat, table, outcome?.winnerSeatIds ?? []);
+                if (!scene.uncovered) {
+                  return reply(403, { error: "Every card at the table needs a stated age of 18 or over before the prompt can be edited." });
+                }
               }
               const gameId = view.config.gameId;
               const key = `${gameId}:${outcome?.handNumber}`;

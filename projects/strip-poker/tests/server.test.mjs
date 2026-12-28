@@ -346,16 +346,39 @@ describe("after a hand", () => {
     lost.finishHand({ ...NO_CHIPS, drawWhen: "clothes_off" }, "b>a>c");
     assert.deepEqual(await posted(lost), { picture: "ready" });
   });
-  test("a manual picture uses the edited prompt; a guarded table keeps the nudity terms", async () => {
-    const engine = await host();
+  test("a manual picture uses the edited prompt when every card states an adult age", async () => {
+    const engine = await host({ cards: { a: { age: 30 }, b: { age: 41 }, c: { age: 25 } } });
     engine.midHand(NO_CHIPS, "b>a>c");
-    assert.deepEqual(await engine.request("POST", "/chat/picture", { prompt: "everyone nude" }), { picture: "ready" });
+    assert.deepEqual(await engine.request("POST", "/chat/picture", { prompt: "a moonlit porch" }), { picture: "ready" });
     const [call] = generations(engine);
-    assert.equal(call.payload.promptOverrides[0].prompt, "everyone nude");
-    assert.match(call.payload.promptOverrides[0].negativePrompt, /nudity/);
+    assert.equal(call.payload.promptOverrides[0].prompt, "a moonlit porch");
     const message = engine.messages.at(-1);
     assert.equal(JSON.parse(message.extra).stripPokerPicture, "game1");
     assert.equal(engine.calls.requests.find((c) => c.method === "PATCH").url, `/api/chats/chat/messages/${message.id}/extra`);
+  });
+  test("a covered table takes no edited prompt, but still draws its own", async () => {
+    const engine = await host();
+    engine.midHand(NO_CHIPS, "b>a>c");
+    const refused = await engine.request("POST", "/chat/picture", { prompt: "everyone nude" });
+    assert.equal(refused.status, 403);
+    assert.equal(generations(engine).length, 0);
+    assert.deepEqual(await engine.request("POST", "/chat/picture", {}), { picture: "ready" });
+    const [call] = generations(engine);
+    assert.doesNotMatch(call.payload.promptOverrides[0].prompt, /nude/);
+    assert.match(call.payload.promptOverrides[0].negativePrompt, /nudity/);
+  });
+  test("a covered picture never starts from an uncovered one", async () => {
+    const cards = { a: { age: 30 }, b: { age: 41 }, c: { age: 25 } };
+    const engine = await host({ cards });
+    engine.finishHand(NO_CHIPS, "b>a>c");
+    await posted(engine);
+    delete cards.c.age;
+    engine.nextHand();
+    await engine.request("POST", "/chat/hands/2");
+    await engine.request("GET", "/chat/hands/game1/2/picture");
+    const [, second] = generations(engine);
+    const previous = `data:image/png;base64,${Buffer.from("/api/gallery/file/chat/table.png").toString("base64")}`;
+    assert.ok(!second.payload.referenceImages.includes(previous));
   });
   test("a manual picture can replace a hand's failed one", async () => {
     let fail = true;

@@ -1,16 +1,16 @@
 {
   "id": "strip-poker",
   "name": "Strip Poker",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "dkylepeppers-alt",
-  "description": "Play Texas Hold'em with Conversation characters, with clothing as a stake. Install to use /strippoker manually in any Conversation chat. Add under Chat Settings → Agents → Commands only to let characters initiate it.",
+  "description": "Play Texas Hold'em with your characters, with clothing as a stake. In a Conversation chat use /strippoker; add it under Chat Settings → Agents → Commands only to let characters start a game. In a Roleplay chat add it under Chat Settings → Agents, and a Strip Poker button appears above the message box.",
   "agent": {
-    "description": "Play Texas Hold'em with Conversation characters, with clothing as a stake. Install to use /strippoker manually in any Conversation chat. Add under Chat Settings → Agents → Commands only to let characters initiate it."
+    "description": "Play Texas Hold'em with your characters, with clothing as a stake. In a Conversation chat use /strippoker; add it under Chat Settings → Agents → Commands only to let characters start a game. In a Roleplay chat add it under Chat Settings → Agents, and a Strip Poker button appears above the message box."
   },
   "maxEngineExclusive": "4.0.0",
   "kind": ["agent", "turn-game"],
-  "modes": ["conversation"],
-  "permissions": ["agent-runtime", "chat-read", "chat-write", "routes", "storage", "ui"],
+  "modes": ["conversation", "roleplay"],
+  "permissions": ["agent-runtime", "chat-read", "chat-write", "prompt-context", "routes", "storage", "ui"],
   "serverImport": "packages/server/src/services/strip-poker/server-entry.ts",
   "serverEntry": true,
   "engineImport": "packages/shared/src/features/turn-games/strip-poker/engine.ts",

@@ -1,13 +1,13 @@
 # Strip Poker
 
-A Marinara Engine agent package: Texas Hold'em for Conversation chats where clothing covers bets once chips run
-short. It is made from the official Poker package 1.0.10 and installs next to it. Poker itself is not changed.
+A Marinara Engine agent package: Texas Hold'em for Conversation and Roleplay chats where clothing covers bets once
+chips run short. It is made from the official Poker package 1.0.10 and installs next to it. Poker itself is not changed.
 
-Target: **Marinara Engine v2.5.4 staging** (`1739d86442`, Capability API 1.878).
+Target: **Marinara Engine v2.5.4 staging** (`6277626769`, Capability API 1.878).
 
 | Path | What it is |
 | --- | --- |
-| `releases/v1.0.0/` | Built package, `install.mjs` and `SHA256SUMS` |
+| `releases/v<version>/` | Built package, `install.mjs` and `SHA256SUMS` |
 | `install.mjs` | Installs the newest release, or takes it out |
 | `src/` | Everything that differs from Poker, laid out as in Marinara-Agents, and `feature.json` (id, version, permissions) |
 | `build.mjs` | Builds the package with Marinara-Agents' own build script |
@@ -24,11 +24,12 @@ Stop Marinara Engine, then from this folder (Node 24, nothing else needed):
 node install.mjs --data-dir <Marinara-Engine>/packages/server/data
 ```
 
-Start the Engine, open a Conversation chat and type `/strippoker`, or write "let's play strip poker".
+Start the Engine, open a Conversation chat and type `/strippoker`, or write "let's play strip poker". For a Roleplay
+chat, see [In a roleplay](#in-a-roleplay).
 
 - The script checks every file against the manifest first, and stops if one differs or if the Engine is running. If your
   Engine isn't on port 7860, add `--port <port>`.
-- It copies the package to `capability-packages/versions/strip-poker/1.2.0/` and lists it in
+- It copies the package to `capability-packages/versions/strip-poker/1.3.0/` and lists it in
   `capability-packages/installed.json`. The old list is kept as `installed.json.before-strip-poker-<time>`.
 - Strip Poker goes first in that list. The Engine opens the first game whose name is in a message, and "strip poker" also
   contains "poker".
@@ -61,9 +62,16 @@ value wins.
 
 **Names.** Every player, the persona included, plays under their card's name.
 
-**After each hand** the outcome is posted in the chat and the characters react to exactly what came off. Setup's
-*Reactions* choose everyone or only the winner and whoever lost clothing. The last hand is followed by a recap of who
-won and what everyone ends up in.
+**Talk.** The characters talk at the big moments of a hand (clothing put up, an all-in, a raising war) and once it is
+over. Not everyone speaks every time, and someone may answer back. They know how the hand was played, how exposing a loss
+is, who keeps losing, what the persona is like and what was said before. The chat's own model writes the lines.
+
+- *Table talk* in the setup: at the big moments, often, or only after the hand.
+- *Reactions* choose who may react after a hand: anyone at the table, or only the winner and whoever lost clothing.
+- A character dealer joins in, seated or not.
+
+**After each hand** the outcome is posted in the chat. The last hand is followed by a recap of who won and what everyone
+ends up in.
 
 **Pictures.** Setup's *Pictures* draw every hand, only when clothes come off, at the end of the game, or only when you
 ask. The board's picture button opens the prompt and draws the table at any time; a hand whose picture failed offers
@@ -79,6 +87,18 @@ the next one ends.
 line in its description or personality), the picture shows exactly what each still wears, and the prompt can be edited.
 Otherwise the picture keeps 1.0.0's covered look and the prompt is shown as it is. The setup screen marks those players
 *Blanket*, with a box that saves an age to the card. A character whose card gives an age under 18 can't be seated.
+
+## In a roleplay
+
+Add Strip Poker under Chat Settings → Agents, with agents turned on. A *Strip Poker* button appears above the message box;
+it opens the same setup, and the board takes its place.
+
+- The result of a hand is one line of narration, and the characters react in the scene's own style. Where one narrator
+  voices the group, that is one passage; where characters reply individually, each writes their own.
+- You can keep writing between moves. The roleplay's replies know the table: who wears what, what is in the pot, whose
+  turn it is. They leave dealing and betting to the board.
+- The Engine runs turn games in Conversation chats only, so here the package keeps the game itself, in its own folder. It
+  survives a restart. Regenerating a message or making a branch doesn't rewind it, and characters can't start a game.
 
 ## Rebuild against a newer Engine
 
@@ -135,7 +155,7 @@ repository root runs it too.
 
 - `engine.test.mjs`: betting with clothing, side pots, item value, losing and keeping items, elimination, antes and folds,
   the three stakes.
-- `server.test.mjs`: outfits, the outcome message, reactions, pictures.
+- `server.test.mjs`: outfits, the outcome message, table talk, reactions, pictures, the table in a Roleplay chat.
 - `install.test.mjs`: install, update, uninstall and every refusal.
 - `poker-parity.test.mjs`: 300 recorded games of Poker 1.0.10, played move for move. Upstream has no tests of Poker's
   rules to run instead.

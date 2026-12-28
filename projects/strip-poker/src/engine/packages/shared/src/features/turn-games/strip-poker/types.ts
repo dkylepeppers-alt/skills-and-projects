@@ -13,8 +13,11 @@ export type ChipMode = "normal" | "short" | "none";
 export type DrawWhen = "every_hand" | "clothes_off" | "game_end" | "manual";
 /** Who reacts after a hand: every character at the table, or only the hand's winners and losers. */
 export type ReactWho = "everyone" | "winners_losers";
+/** How much the characters talk while a hand is played: at its big moments, more often, or not until it is over. */
+export type TableTalk = "natural" | "chatty" | "quiet";
 const DRAW_WHEN: readonly DrawWhen[] = ["every_hand", "clothes_off", "game_end", "manual"];
 const REACT_WHO: readonly ReactWho[] = ["everyone", "winners_losers"];
+const TABLE_TALK: readonly TableTalk[] = ["natural", "chatty", "quiet"];
 export const MAX_SEAT_NAME_CHARS = 60;
 
 export interface PokerConfig {
@@ -40,17 +43,15 @@ export interface PokerConfig {
   /** Session ends after this many completed hands (chip leader wins). 0 = unlimited. */
   handLimit: number;
   /**
-   * Character that voices dealer announcements (hand start, street deals,
-   * showdown, blinds-up, game over) — narration only. `null` = a silent
-   * "house" dealer; the engine still queues the same announcements either way,
-   * it's the runner's choice whether/how to voice them. NEVER affects dealing,
-   * shuffling, or any rule — see `pokerEngine.announcerCharacterId`.
+   * The character who deals, or null for a silent "house" dealer. For the talk only (talk.ts): it never affects
+   * dealing, shuffling or any rule.
    */
   dealerCharacterId: string | null;
   /** Names that replace the seats' own, by seat id (the persona's card name, where the Engine only says "You"). */
   seatNames: Record<string, string>;
   drawWhen: DrawWhen;
   reactWho: ReactWho;
+  tableTalk: TableTalk;
 }
 
 export const pokerConfigSchema = z.object({
@@ -67,6 +68,8 @@ export const pokerConfigSchema = z.object({
   seatNames: z.record(z.string(), z.string()),
   drawWhen: z.enum(["every_hand", "clothes_off", "game_end", "manual"]),
   reactWho: z.enum(["everyone", "winners_losers"]),
+  // Left out by a page still open from before 1.3.0.
+  tableTalk: z.enum(["natural", "chatty", "quiet"]).optional(),
 });
 
 /** An article's default worth, in big blinds. */
@@ -120,6 +123,7 @@ export const DEFAULT_POKER_CONFIG: PokerConfig = {
   seatNames: {},
   drawWhen: "every_hand",
   reactWho: "everyone",
+  tableTalk: "natural",
 };
 
 /** Integer-clamp a raw config into house-rule bounds. `smallBlind`'s ceiling depends
@@ -159,6 +163,7 @@ export function clampPokerConfig(raw: Partial<PokerConfig> | Record<string, unkn
     seatNames: cleanSeatNames(r.seatNames),
     drawWhen: DRAW_WHEN.includes(r.drawWhen as DrawWhen) ? (r.drawWhen as DrawWhen) : DEFAULT_POKER_CONFIG.drawWhen,
     reactWho: REACT_WHO.includes(r.reactWho as ReactWho) ? (r.reactWho as ReactWho) : DEFAULT_POKER_CONFIG.reactWho,
+    tableTalk: TABLE_TALK.includes(r.tableTalk as TableTalk) ? (r.tableTalk as TableTalk) : DEFAULT_POKER_CONFIG.tableTalk,
   };
 }
 
@@ -249,6 +254,13 @@ export interface StripHandOutcome {
   table: Array<{ seatId: string; name: string; chips: number; wearing: string[]; lost: string[]; out: boolean }>;
   gameOver: boolean;
   gameWinnerSeatId: string | null;
+  // The next three are missing from a hand that ended before 1.3.0.
+  /** How the hand went, move by move. */
+  play?: string[];
+  /** The hands shown at the showdown. */
+  shown?: Array<{ seatId: string; label: string }>;
+  /** How many hands in a row each seat has now lost clothing. */
+  losingRun?: Record<string, number>;
 }
 
 export interface PokerState {
@@ -313,8 +325,6 @@ export interface PokerState {
   /** The last completed hand's outcome, for the board recap. Null before the first hand ends. */
   handResults: PokerHandResults | null;
   lastOutcome: StripHandOutcome | null;
-  /** Queued dealer narration events, drained by `drainAnnouncements`. */
-  pendingAnnouncements: GameEvent[];
   lastAction: { seatId: string; summary: string } | null;
   /** Capped ring buffer of recent events (newest last) for the board log. */
   log: GameEvent[];
@@ -396,5 +406,4 @@ export interface PokerPublicView {
   recentLog: GameEvent[];
   config: PokerConfig;
   dealerCharacterId: string | null;
-  hasPendingAnnouncements: boolean;
 }

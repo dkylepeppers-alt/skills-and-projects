@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0 — 2026-12-28
+
+- Strip Poker can be played in Roleplay chats: a button above the message box starts it, results are narration, reactions
+  follow the scene's style, and the roleplay's own replies know the table.
+- More realistic talk. Not everyone reacts to every hand, characters answer each other, and a scarf no longer gets the
+  same reaction as a shirt. They remember losing streaks and how the hand was played.
+- Table talk during a hand comes at the big moments instead of one stock line after every move. Setup: *Table talk*.
+- The chat's own model voices its characters. Before, the default model for agents did when one was set.
+- The recent chat is sent with everyone's name on their lines, so guessed clothes land on the right person.
+- A character dealer takes part in the table talk instead of announcing every hand and flop.
+- Fixed: the board's capped height had no effect. It now scrolls, with the buttons always in reach, and your cards and the
+  hand's result come before the seats.
+- Built against Engine staging `6277626769`.
+
 ## 1.2.0 — 2026-12-28
 
 - The board's picture button shows the prompt and draws the table at any time; a failed hand picture offers Redraw. The

@@ -73,13 +73,6 @@ function record(state: PokerState, events: GameEvent[], event: GameEvent): void 
   if (state.log.length > POKER_LOG_CAP) state.log.splice(0, state.log.length - POKER_LOG_CAP);
 }
 
-/** Like `record`, but also queues the event for the dealer to narrate. Used ONLY for the
- * five milestone categories: hand start, street deals, showdown/hand end, blinds up, game over. */
-function announce(state: PokerState, events: GameEvent[], event: GameEvent): void {
-  record(state, events, event);
-  state.pendingAnnouncements.push(event);
-}
-
 function setLast(state: PokerState, seatId: string, summary: string): void {
   state.lastAction = { seatId, summary };
 }
@@ -427,7 +420,7 @@ function dealBoardCardsFor(state: PokerState, street: PokerStreet, events: GameE
   state.actedSeatIds = [];
 
   const label = street.charAt(0).toUpperCase() + street.slice(1);
-  announce(state, events, {
+  record(state, events, {
     type: "street_dealt",
     message: `${label}: ${state.community.map(cardShort).join(" ")}${noChips(state) ? "" : ` — pot ${potTotal(state)}`}.`,
     data: { street, community: state.community.map(cardCode), pot: potTotal(state) },
@@ -486,7 +479,7 @@ function postAntes(state: PokerState, events: GameEvent[]): void {
     state.committedTotal[seatId] = state.config.itemValue;
     antes.push(`${nameOf(state, seatId)}: ${item.name}`);
   }
-  announce(state, events, {
+  record(state, events, {
     type: "hand_start",
     message: `Hand #${state.handNumber} — everyone antes an article of clothing. ${antes.join("; ")}.`,
     data: { handNumber: state.handNumber },
@@ -509,7 +502,7 @@ function startPreflop(state: PokerState, events: GameEvent[]): void {
   state.lastRaiseSize = state.blinds.bigBlind;
   state.actedSeatIds = [];
 
-  announce(state, events, {
+  record(state, events, {
     type: "hand_start",
     message:
       `Hand #${state.handNumber} — blinds ${state.blinds.smallBlind}/${state.blinds.bigBlind}. ` +
@@ -553,7 +546,7 @@ function dealNewHand(state: PokerState, events: GameEvent[]): void {
     state.handsCompleted % state.config.blindIncreaseEveryHands === 0
   ) {
     state.blinds = { smallBlind: state.blinds.smallBlind * 2, bigBlind: state.blinds.bigBlind * 2 };
-    announce(state, events, {
+    record(state, events, {
       type: "blinds_up",
       message: `Blinds up — now ${state.blinds.smallBlind}/${state.blinds.bigBlind}!`,
       data: { smallBlind: state.blinds.smallBlind, bigBlind: state.blinds.bigBlind },
@@ -716,7 +709,7 @@ function resolveShowdown(state: PokerState, events: GameEvent[]): void {
   }));
   state.handResults = { potAwards, reveals };
 
-  // Recorded, not announced: the hand's outcome message (server-entry.ts) tells the chat, with the clothing.
+  // The hand's outcome message (server-entry.ts) tells the chat, with the clothing.
   record(state, events, {
     type: "showdown",
     message:
@@ -804,6 +797,8 @@ function finishHandCommon(
     winnerSeatId = chipLeader();
   }
 
+  const runBefore = state.lastOutcome?.losingRun ?? {};
+  const dealt = state.log.map((event) => event.type).lastIndexOf("hand_start");
   state.lastOutcome = {
     handNumber: state.handNumber,
     winnerSeatIds,
@@ -823,6 +818,12 @@ function finishHandCommon(
     })),
     gameOver: sessionOver,
     gameWinnerSeatId: winnerSeatId,
+    play: state.log
+      .slice(dealt + 1)
+      .filter((event) => event.type !== "showdown" && event.type !== "clothing_lost")
+      .map((event) => event.message),
+    shown: reveals.map((reveal) => ({ seatId: reveal.seatId, label: reveal.label })),
+    losingRun: Object.fromEntries(lost.map(({ seatId }) => [seatId, (runBefore[seatId] ?? 0) + 1])),
   };
 
   if (sessionOver) {
@@ -1047,6 +1048,10 @@ export const pokerEngine: TurnGameEngine<PokerState, PokerMove, PokerConfig, Pok
   minPlayers: POKER_MIN_PLAYERS,
   maxPlayers: POKER_MAX_PLAYERS,
   hiddenInformation: true,
+  // The Engine would voice every single move with one stock line; the package writes the table talk itself (talk.ts), a
+  // character dealer's too. Poker's queue of dealer announcements is gone with it: with silent moves, the Engine saves
+  // the next move over the row from before the announcement, and the game stops there.
+  silentBotMoves: true,
 
   defaultConfig() {
     return { ...DEFAULT_POKER_CONFIG };
@@ -1103,7 +1108,6 @@ export const pokerEngine: TurnGameEngine<PokerState, PokerMove, PokerConfig, Pok
       winnerSeatId: null,
       handResults: null,
       lastOutcome: null,
-      pendingAnnouncements: [],
       lastAction: null,
       log: [],
     };
@@ -1292,10 +1296,9 @@ export const pokerEngine: TurnGameEngine<PokerState, PokerMove, PokerConfig, Pok
       lastOutcome: state.lastOutcome,
       winnerSeatId: state.winnerSeatId,
       lastAction: state.lastAction,
-      recentLog: state.log.slice(-8),
+      recentLog: [...state.log],
       config: state.config,
       dealerCharacterId: state.config.dealerCharacterId,
-      hasPendingAnnouncements: state.pendingAnnouncements.length > 0,
     };
   },
 
@@ -1311,17 +1314,5 @@ export const pokerEngine: TurnGameEngine<PokerState, PokerMove, PokerConfig, Pok
 
   parseToolCall(name, args) {
     return parsePokerToolCall(name, args);
-  },
-
-  announcerCharacterId(state) {
-    return state.config.dealerCharacterId;
-  },
-
-  drainAnnouncements(state) {
-    if (state.pendingAnnouncements.length === 0) return null;
-    const s = clone(state);
-    const announcements = s.pendingAnnouncements;
-    s.pendingAnnouncements = [];
-    return { state: s, announcements };
   },
 };

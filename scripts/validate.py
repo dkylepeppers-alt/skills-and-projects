@@ -76,7 +76,7 @@ def main():
     strip_poker = PROJECT.parent / 'strip-poker'
     subprocess.run(['node', '--test', *sorted(str(path) for path in (strip_poker / 'tests').glob('*.test.mjs'))],
                    cwd=ROOT, check=True)
-    verify_checksums(strip_poker / 'releases/v1.1.0')
+    verify_checksums(strip_poker / 'releases/v1.1.1')
     meridian = PROJECT.parent / 'meridian'
     subprocess.run(['node', 'test.cjs'], cwd=meridian, check=True)
     subprocess.run([sys.executable, 'build.py'], cwd=meridian, check=True)

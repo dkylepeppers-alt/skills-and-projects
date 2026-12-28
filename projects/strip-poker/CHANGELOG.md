@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1 — 2026-12-27
+
+- Fixed: a hand's picture was sometimes generated and then lost ("Maximum call stack size exceeded"), because the
+  returned picture, several megabytes long, was split with a regular expression. It is now split with plain string
+  work, so every picture the image connection returns is kept.
+- Built against Engine staging `7768808083`.
+
 ## 1.1.0 — 2026-12-27
 
 - The persona's avatar goes with the picture's references, like the characters' avatars (up to four in all).

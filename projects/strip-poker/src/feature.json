@@ -1,7 +1,7 @@
 {
   "id": "strip-poker",
   "name": "Strip Poker",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "dkylepeppers-alt",
   "description": "Play Texas Hold'em with Conversation characters, with clothing as a stake. Install to use /strippoker manually in any Conversation chat. Add under Chat Settings → Agents → Commands only to let characters initiate it.",
   "agent": {

@@ -14,6 +14,7 @@ async function host({ outfits = {}, cards = {}, connections, agents = [], metada
   const calls = { requests: [], model: [], warnings: [] };
   const messages = [{ id: "m0", role: "user", characterId: null, content: "Deal me in.", extra: "{}" }];
   const game = { view: null };
+  const images = { save: (chatId) => `${chatId}/table.png`, addToChatGallery: async () => ({ id: "g1" }) };
   const card = (id) => ({
     id,
     data: JSON.stringify({ name: id.toUpperCase(), description: `${id} is a sailor.`, extensions: { appearance: `${id} has red hair` }, ...cards[id] }),
@@ -71,9 +72,7 @@ async function host({ outfits = {}, cards = {}, connections, agents = [], metada
             return { outfit: outfits[id] ? { name: "Outfit", summary: "", description: outfits[id] } : null };
           },
         },
-        integrations: {
-          images: { save: (chatId) => `${chatId}/table.png`, addToChatGallery: async () => ({ id: "g1" }) },
-        },
+        integrations: { images },
       },
     },
   });
@@ -94,7 +93,7 @@ async function host({ outfits = {}, cards = {}, connections, agents = [], metada
     game.view = engine.publicView(state, "a");
     return state;
   };
-  return { calls, messages, command, routes, request, finishHand, chat };
+  return { calls, messages, command, routes, request, finishHand, chat, images };
 }
 
 const NO_CHIPS = {
@@ -282,6 +281,17 @@ describe("after a hand", () => {
     assert.deepEqual(await posted(engine), { picture: "failed" });
     assert.equal(engine.messages.length, 2);
     assert.deepEqual(engine.calls.warnings.map(([, message]) => message).sort(), ["model down", "no picture today"]);
+  });
+  test("a large picture is kept, not lost while it is read", async () => {
+    const big = "A".repeat(12 * 1024 * 1024);
+    const saved = [];
+    const engine = await host({ paint: () => ({ image: `data:image/jpeg;base64,${big}`, provider: "p", model: "m" }) });
+    const images = engine.images;
+    images.save = (chatId, data, ext) => (saved.push([data.length, ext]), `${chatId}/table.${ext}`);
+    engine.finishHand(NO_CHIPS, "b>a>c");
+    assert.deepEqual(await posted(engine), { picture: "ready" });
+    assert.deepEqual(saved, [[big.length, "jpg"]]);
+    assert.deepEqual(engine.calls.warnings, []);
   });
   test("without an image connection there is simply no picture", async () => {
     const engine = await host({ connections: [] });

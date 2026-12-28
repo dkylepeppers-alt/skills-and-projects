@@ -148,6 +148,20 @@ function base64Of(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/**
+ * Splits a "data:image/<type>;base64,<data>" picture. Plain string work, no regular expression: a picture runs to
+ * several megabytes, and a regular expression over it ran out of stack and lost the picture on some hands.
+ */
+function dataUrlParts(value: unknown): { type: string; data: string } | null {
+  if (typeof value !== "string" || !value.startsWith("data:image/")) return null;
+  const comma = value.indexOf(",", 11);
+  const header = comma < 0 ? "" : value.slice(11, comma);
+  if (!header.endsWith(";base64")) return null;
+  const type = header.slice(0, -7).toLowerCase();
+  const data = value.slice(comma + 1).trim();
+  return /^[a-z]{2,10}$/.test(type) && data ? { type, data } : null;
+}
+
 /** The human's seat, as the Engine names it. */
 const humanSeatOf = (chat: ChatRecord) => chat.personaId || "human";
 
@@ -348,11 +362,11 @@ export async function activate({ app, api }: ActivationContext) {
       ...(referenceImages.length ? { referenceImages, preferReferenceOutfit: false } : {}),
       promptOverrides: [{ id: OVERRIDE_ID, prompt, negativePrompt }],
     })) as { image?: unknown; provider?: unknown; model?: unknown };
-    const match = /^data:image\/([a-z]+);base64,(.+)$/s.exec(text(painted.image));
-    if (!match) throw new Error("The image connection returned no picture.");
+    const picture = dataUrlParts(painted.image);
+    if (!picture) throw new Error("The image connection returned no picture.");
 
-    const ext = match[1] === "jpeg" ? "jpg" : match[1]!;
-    const filePath = images.save(chatId, match[2]!, ext);
+    const ext = picture.type === "jpeg" ? "jpg" : picture.type;
+    const filePath = images.save(chatId, picture.data, ext);
     const saved = await images.addToChatGallery?.({
       chatId,
       filePath,

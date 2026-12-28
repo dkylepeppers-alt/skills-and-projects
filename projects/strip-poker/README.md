@@ -28,7 +28,7 @@ Start the Engine, open a Conversation chat and type `/strippoker`, or write "let
 
 - The script checks every file against the manifest first, and stops if one differs or if the Engine is running. If your
   Engine isn't on port 7860, add `--port <port>`.
-- It copies the package to `capability-packages/versions/strip-poker/1.1.0/` and lists it in
+- It copies the package to `capability-packages/versions/strip-poker/1.1.1/` and lists it in
   `capability-packages/installed.json`. The old list is kept as `installed.json.before-strip-poker-<time>`.
 - Strip Poker goes first in that list. The Engine opens the first game whose name is in a message, and "strip poker" also
   contains "poker".

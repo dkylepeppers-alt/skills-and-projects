@@ -75,12 +75,19 @@ const MAX_TRIES = 20;
  * Has the server post each finished hand's outcome, reactions and picture, and shows them as they arrive. Returns true
  * while the characters are still reacting, so the next hand waits for them; the picture holds nothing up.
  */
-export function useHandFollowUp(chatId: string, view: PokerPublicView | null, isStreaming: boolean): boolean {
+export type PictureState = "drawing" | "ready" | "failed" | "none";
+
+export function useHandFollowUp(
+  chatId: string,
+  view: PokerPublicView | null,
+  isStreaming: boolean,
+): { reacting: boolean; picture: PictureState | null } {
   const qc = useQueryClient();
   const over = view !== null && view.status !== "active";
   const hand = over ? (view.lastOutcome?.handNumber ?? null) : null;
   const gameId = view?.config.gameId ?? "";
   const [busy, setBusy] = useState(false);
+  const [picture, setPicture] = useState<{ key: string; state: PictureState } | null>(null);
   const asked = useRef("");
 
   useEffect(() => {
@@ -122,7 +129,9 @@ export function useHandFollowUp(chatId: string, view: PokerPublicView | null, is
       } finally {
         if (alive) setBusy(false);
       }
-      await api.get(`${base}/${gameId}/${hand}/picture`).catch(() => null);
+      if (alive) setPicture({ key, state: "drawing" });
+      const drawn = await api.get<{ picture: PictureState }>(`${base}/${gameId}/${hand}/picture`).catch(() => null);
+      if (alive) setPicture({ key, state: drawn?.picture ?? "failed" });
       void refresh();
     };
     // Let the bot loop's request start first when the last move of the hand queued dealer lines.
@@ -134,5 +143,31 @@ export function useHandFollowUp(chatId: string, view: PokerPublicView | null, is
     };
   }, [chatId, gameId, hand, isStreaming, qc]);
 
-  return busy;
+  const key = `${chatId}:${gameId}:${hand}`;
+  return { reacting: busy, picture: picture?.key === key ? picture.state : null };
+}
+
+/** The prompt the next picture of this table would be sent with, and whether it is kept covered (not editable). */
+export function useStripPokerPicturePrompt(chatId: string, open: boolean) {
+  return useQuery({
+    queryKey: ["strip-poker", "picture-prompt", chatId],
+    enabled: open && !!chatId,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    queryFn: () => api.get<{ prompt: string; guarded: boolean }>(`/strip-poker/${encodeURIComponent(chatId)}/picture/prompt`),
+  });
+}
+
+/** Draws the table now: onto a finished hand's message when `hand` is given, else as a message of its own. */
+export function useDrawStripPokerPicture(chatId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { prompt?: string; hand?: number }) =>
+      api.post<{ picture: PictureState }>(`/strip-poker/${encodeURIComponent(chatId)}/picture`, body),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: chatKeys.messageCount(chatId) });
+      return qc.invalidateQueries({ queryKey: chatKeys.messages(chatId) });
+    },
+  });
 }

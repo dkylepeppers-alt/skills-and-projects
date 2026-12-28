@@ -5,13 +5,16 @@
 // bar, and a recap after each hand. Cards are pure CSS (no image assets), matching
 // the visual language of ChessBoard / UnoBoard.
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { ChevronDown, ChevronUp, ImageIcon, X } from "lucide-react";
 import type { PokerMove, PokerStreet } from "../../../../shared/src/features/turn-games/strip-poker/types";
 import { useChatStore } from "../../stores/chat.store";
 import { useStripPokerGameStore } from "../../stores/strip-poker-game.store";
 import {
+  postStripPokerMoment,
+  useDrawStripPokerPicture,
   useHandFollowUp,
   useResignStripPoker,
+  useStripPokerPicturePrompt,
   useStripPokerMove,
   useStripPokerState,
 } from "../../hooks/use-strip-poker";
@@ -195,6 +198,63 @@ function Clothing({ wearing, inPot, lost }: { wearing: string[]; inPot: string[]
   );
 }
 
+// pictures
+
+/**
+ * The picture's prompt, as the server would send it. Editable only when every card at the table states an adult age;
+ * a covered table shows it as it is. `hand` hangs the picture on that hand's outcome message (a redraw).
+ */
+function IllustratePanel({ chatId, hand, onClose }: { chatId: string; hand: number | null; onClose: () => void }) {
+  const prompt = useStripPokerPicturePrompt(chatId, true);
+  const draw = useDrawStripPokerPicture(chatId);
+  const [text, setText] = useState<string | null>(null);
+  const guarded = prompt.data?.guarded ?? true;
+  const shown = text ?? prompt.data?.prompt ?? "";
+  const edited = !guarded && text !== null && text.trim() !== (prompt.data?.prompt ?? "").trim();
+  const result = draw.data?.picture;
+  return (
+    <div className="mb-2 space-y-1.5 rounded-lg border border-[var(--border)] bg-[var(--muted)]/25 p-2">
+      <div className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
+        {hand === null ? "Illustrate the table" : `Redraw hand ${hand}`}
+        <button type="button" onClick={onClose} className="ml-auto rounded p-0.5 hover:bg-[var(--muted)]" aria-label="Close">
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      {prompt.isLoading && <p className="text-xs text-[var(--muted-foreground)]">Writing the prompt…</p>}
+      {prompt.isError && <p className="text-xs text-[var(--destructive)]">The prompt could not be read.</p>}
+      {prompt.data && (
+        <>
+          <textarea
+            value={shown}
+            readOnly={guarded}
+            onChange={(e) => setText(e.target.value)}
+            rows={6}
+            aria-label="Picture prompt"
+            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] p-2 text-xs text-[var(--foreground)] read-only:opacity-80"
+          />
+          {guarded && (
+            <p className="text-[0.7rem] text-[var(--muted-foreground)]">
+              Covered table: give every card an age of 18 or over (the setup screen has a box for it) to edit the prompt.
+            </p>
+          )}
+        </>
+      )}
+      <div className="flex items-center gap-2">
+        <ActionButton
+          highlight
+          disabled={!prompt.data || draw.isPending}
+          onClick={() => draw.mutate({ ...(edited ? { prompt: shown } : {}), ...(hand === null ? {} : { hand }) })}
+        >
+          {draw.isPending ? "Drawing…" : hand === null ? "Draw" : "Redraw"}
+        </ActionButton>
+        {result === "ready" && <span className="text-xs text-[var(--muted-foreground)]">Added to the chat.</span>}
+        {(result === "failed" || draw.isError) && <span className="text-xs text-[var(--destructive)]">No picture this time.</span>}
+        {result === "none" && <span className="text-xs text-[var(--muted-foreground)]">No image connection is set up.</span>}
+      </div>
+    </div>
+  );
+}
+
 // component
 
 export function StripPokerBoard({ chatId }: Props) {
@@ -211,7 +271,9 @@ export function StripPokerBoard({ chatId }: Props) {
 
   const view = active ? current : null;
   // The hand's outcome and reactions go into the chat before the next hand is dealt.
-  const reacting = useHandFollowUp(chatId, view, isStreaming);
+  const { reacting, picture } = useHandFollowUp(chatId, view, isStreaming);
+  // The Illustrate panel: null when shut, else the hand to redraw onto (or null inside for the table as it is).
+  const [illustrate, setIllustrate] = useState<{ hand: number | null } | null>(null);
   const disabled = isStreaming || move.isPending || resign.isPending;
   const isMyTurn = !!view && view.status === "active" && view.currentSeatId === view.yourSeatId;
 
@@ -263,6 +325,12 @@ export function StripPokerBoard({ chatId }: Props) {
   const potItems = view.seats.flatMap((s) => s.inPot);
   const outcome = view.lastOutcome;
   const nameOf = (seatId: string) => view.seats.find((s) => s.seatId === seatId)?.displayName ?? seatId;
+  /** An amount as this table counts it: chips, or articles of clothing without chips. */
+  const amount = (n: number) => (noChips ? `${n} ${n === 1 ? "article" : "articles"}` : `${n}`);
+  const endGame = () => {
+    resign.mutate();
+    void postStripPokerMoment(chatId, "end");
+  };
 
   return (
     <div className="mx-2 mb-1 rounded-xl border border-[var(--border)] bg-[var(--card)] p-2 shadow-sm">
@@ -278,6 +346,19 @@ export function StripPokerBoard({ chatId }: Props) {
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
+          {picture === "drawing" && <span className="animate-pulse">drawing…</span>}
+          <button
+            type="button"
+            onClick={() => {
+              setCollapsed(false);
+              setIllustrate((open) => (open ? null : { hand: null }));
+            }}
+            className="rounded p-1 text-[var(--muted-foreground)] hover:bg-[var(--muted)] active:scale-90"
+            title="Illustrate the table"
+            aria-label="Illustrate the table"
+          >
+            <ImageIcon className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => setCollapsed((value) => !value)}
@@ -296,7 +377,7 @@ export function StripPokerBoard({ chatId }: Props) {
           <button
             type="button"
             onClick={() => {
-              if (view.status === "finished" || window.confirm("End this strip poker game?")) resign.mutate();
+              if (view.status === "finished" || window.confirm("End this strip poker game?")) endGame();
             }}
             className="rounded p-1 text-[var(--muted-foreground)] hover:bg-[var(--muted)] active:scale-90"
             title={view.status === "finished" ? "Close" : "End game"}
@@ -310,6 +391,7 @@ export function StripPokerBoard({ chatId }: Props) {
       {/* Everything below the header scrolls inside a capped height, so the chat above stays in view. */}
       {!collapsed && (
       <div className="max-h-[42dvh] overflow-y-auto overscroll-contain">
+      {illustrate && <IllustratePanel key={illustrate.hand ?? "table"} chatId={chatId} hand={illustrate.hand} onClose={() => setIllustrate(null)} />}
       {/* Finished banner + final stacks */}
       {view.status === "finished" && (
         <>
@@ -414,7 +496,7 @@ export function StripPokerBoard({ chatId }: Props) {
           {yourActions?.canCheck && <ActionButton onClick={() => submit({ type: "check" })}>Check</ActionButton>}
           {yourActions?.canCall && (
             <ActionButton onClick={() => submit({ type: "call" })}>
-              Call {yourActions.callAmount}
+              Call {amount(yourActions.callAmount)}
               {yourActions.callItems.length > 0 && ` (${yourActions.callItems.join(", ")})`}
             </ActionButton>
           )}
@@ -474,9 +556,9 @@ export function StripPokerBoard({ chatId }: Props) {
                 All-in
               </button>
               <ActionButton highlight onClick={submitBetOrRaise}>
-                {yourActions?.canBet ? `Bet ${betAmount}` : `Raise to ${betAmount}`}
+                {yourActions?.canBet ? `Bet ${amount(betAmount)}` : `Raise to ${amount(betAmount)}`}
               </ActionButton>
-              {yourActions && betAmount > yourActions.chipsTo && (
+              {yourActions && !noChips && betAmount > yourActions.chipsTo && (
                 <span className="text-xs text-amber-600">puts up clothing</span>
               )}
             </div>
@@ -534,6 +616,12 @@ export function StripPokerBoard({ chatId }: Props) {
               </div>
             ))}
           </div>
+          {picture === "failed" && outcome && (
+            <div className="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">
+              The picture for this hand didn't come through.
+              <ActionButton onClick={() => setIllustrate({ hand: outcome.handNumber })}>Redraw</ActionButton>
+            </div>
+          )}
           {yourActions?.canNextHand && (
             <ActionButton highlight disabled={disabled || reacting} onClick={() => submit({ type: "next_hand" })}>
               {reacting ? "Reacting…" : "Next hand"}

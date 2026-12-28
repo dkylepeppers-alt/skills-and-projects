@@ -17,6 +17,7 @@ import {
   useSaveStripPokerAge,
   useStartStripPoker,
   useStripPokerSeats,
+  type StartStripPokerBody,
   type StripPokerSeat,
 } from "../../hooks/use-strip-poker";
 import { useStripPokerGameStore } from "../../stores/strip-poker-game.store";
@@ -250,7 +251,7 @@ export function StripPokerSetup({ chatId, open, onClose }: TurnGameSetupProps) {
       icon={Spade}
       start={{
         isPending: start.isPending,
-        mutate: (body, options) =>
+        mutate: (body: StartStripPokerBody, options: { onSuccess: () => void }) =>
           start.mutate(body, {
             onSuccess: () => {
               void postStripPokerMoment(chatId, "start");

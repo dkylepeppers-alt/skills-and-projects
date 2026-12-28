@@ -188,6 +188,11 @@ describe("starting clothes", () => {
     const before = engine.calls.requests.length;
     for (const age of [16, "x", 400]) assert.equal((await engine.request("POST", "/chat/seats/c/age", { age })).status, 400);
     assert.equal((await engine.request("POST", "/chat/seats/zz/age", { age: 30 })).status, 404);
+    const young = await host({ cards: { c: { age: 16 } } });
+    assert.equal((await young.request("POST", "/chat/seats/c/age", { age: 30 })).status, 403);
+    assert.ok(!young.calls.requests.some((call) => call.method === "PATCH"));
+    const { seats } = await young.request("GET", "/chat/seats");
+    assert.equal(seats.find((seat) => seat.seatId === "c").blanket, false);
     assert.equal(engine.calls.requests.length, before);
   });
   test("a character's start names every seat, the persona by its card's name", async () => {
